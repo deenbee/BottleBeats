@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/deenbee/BottleBeats/releases/latest"><b>⬇ Download for Windows</b></a> ·
+  <a href="https://github.com/deenbee/BottleBeats/releases"><b>⬇ Download for Windows</b></a> ·
   <a href="https://youtu.be/nzzMgx3Zxr0">Video demo</a> ·
   <a href="https://www.youtube.com/watch?v=1f0ve1DYgCw&t=635s">Video demo 2</a>
 </p>
