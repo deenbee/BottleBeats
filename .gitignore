@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+release/
+
+# Per-user runtime settings (created/overwritten on exit)
+config/audio.json
+config/settings.json
+
+# User songs / presets (keep the folder)
+presets/*
+!presets/readme.md
+
+# Editor
+.vscode/
