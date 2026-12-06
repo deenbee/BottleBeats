@@ -25,5 +25,7 @@ Copy-Item "README.md", "LICENSE" $out
 
 $zip = "$out.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
-Compress-Archive -Path "$out\*" -DestinationPath $zip
+# Python zipfile writes portable "/" paths (Compress-Archive in PS 5.1 writes "\")
+& .venv\Scripts\python.exe -c "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[1])" $out
+if ($LASTEXITCODE -ne 0) { throw "zip failed" }
 Write-Host "Done: $zip"
