@@ -99,6 +99,10 @@ BottleBeats.spec     PyInstaller spec
 Bottle Beats started from a base framework generated with Grok 3 and has been refined by hand since March 2025.
 The older pygame-only version (0.2.x) is still available in the git history and in the `v1.0` tag.
 
+## License
+
+Released under the [MIT License](LICENSE).
+
 ---
 
 ### Español
@@ -108,4 +112,4 @@ secuenciadores de batería (808, 909, C64), dos sintetizadores, tracker, mixer, 
 Descargá el `.zip` desde [Releases](https://github.com/deenbee/BottleBeats/releases), descomprimilo y ejecutá `BottleBeats.exe`
 (dejalo junto a las carpetas `assets`, `config` y `presets`). Para correrlo desde el código: `pip install -r requirements.txt` y `python main.py`.
 
-© Danubio Rodriguez
+Licencia MIT · © Danubio Rodriguez

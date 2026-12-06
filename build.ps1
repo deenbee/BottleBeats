@@ -21,7 +21,7 @@ Copy-Item "dist\BottleBeats.exe" $out
 Copy-Item -Recurse "assets" $out
 Copy-Item "config\readme.md" "$out\config\"
 Copy-Item "presets\readme.md" "$out\presets\"
-Copy-Item "README.md" $out
+Copy-Item "README.md", "LICENSE" $out
 
 $zip = "$out.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
