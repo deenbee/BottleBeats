@@ -1,4 +1,6 @@
 import json
+import os
+import copy
 import tkinter as tk
 from tkinter import filedialog
 from functools import partial
@@ -45,6 +47,7 @@ def make_serializable_lfo_envelope(lfo_env, index):
         "step_reset": lfo_env.step_reset,
         "speed": lfo_env.speed,
         "progress": lfo_env.progress,
+        "smooth": getattr(lfo_env, "smooth", False),
         "targets": serialized_targets
     }
 
@@ -305,6 +308,155 @@ def deserialize_all_synth_targets(saved_targets, set_value_func):
     
     return result
 
+PRESET_VERSION = 2
+_PRESET_DEFAULTS = None   # Estado inicial de la app (capture_preset_defaults)
+
+SYNTH_EXTRA_FIELDS = ("delay_mix", "delay_time", "delay_feed_rp", "delay_pan", "chorus_mix",
+                      "slider_rel", "drive", "tape_noise", "lofi_mix", "lofi_tone")
+
+
+def _to_builtin(obj):
+    """json default: numpy values/arrays -> python numbers/lists (antes se guardaban como texto)."""
+    try:
+        import numpy as np
+        if isinstance(obj, np.ndarray):
+            return obj.tolist()
+        if isinstance(obj, np.generic):
+            return obj.item()
+    except Exception:
+        pass
+    if isinstance(obj, (set, tuple)):
+        return list(obj)
+    return str(obj)
+
+
+def fx_data(Seq, Sound):
+    from src import effects_ as fx
+    return {
+        "reverb": Seq.reverb, "rvb_input": Seq.rvb_input, "rvb_mix": Seq.rvb_mix,
+        "rvb_decay": Seq.rvb_decay, "rvb_filter": Seq.rvb_filter,
+        "lofi_on": Sound.lofi_fx, "lofi_drive": fx.drive, "lofi_tape": fx.tape_noise,
+        "lofi_mix": fx.lofi_mix, "lofi_tone": fx.lofi_tone,
+    }
+
+
+def _fill_list(target, values):
+    """Copia values sobre target (mismo objeto lista), sin cambiar su largo."""
+    if not isinstance(values, list):
+        return
+    for i in range(min(len(target), len(values))):
+        target[i] = values[i]
+
+
+def apply_fx_data(data, Seq, Sound):
+    from src import effects_ as fx
+    if not isinstance(data, dict):
+        return
+    for key, target in (("reverb", Seq.reverb), ("rvb_input", Seq.rvb_input), ("rvb_mix", Seq.rvb_mix),
+                        ("rvb_decay", Seq.rvb_decay), ("rvb_filter", Seq.rvb_filter),
+                        ("lofi_on", Sound.lofi_fx), ("lofi_drive", fx.drive), ("lofi_tape", fx.tape_noise),
+                        ("lofi_mix", fx.lofi_mix), ("lofi_tone", fx.lofi_tone)):
+        _fill_list(target, data.get(key))
+
+
+def synth_extra_data(S):
+    return {name: getattr(S, name) for name in SYNTH_EXTRA_FIELDS if hasattr(S, name)}
+
+
+def apply_synth_extra(S, data):
+    if not isinstance(data, dict):
+        return
+    for name in SYNTH_EXTRA_FIELDS:
+        if name in data and isinstance(data[name], (int, float)):
+            setattr(S, name, data[name])
+
+
+def DRUMS_data():
+    from src.drum_synth import DRUMS
+    return DRUMS.to_data()
+
+
+def capture_preset_defaults():
+    """Guarda el estado inicial: los presets viejos sin alguna clave usan estos valores."""
+    global _PRESET_DEFAULTS
+    from config.variables import Pestania
+    title = getattr(Pestania, "title", "")
+    _PRESET_DEFAULTS = json.loads(json.dumps(preset_data_(title), default=_to_builtin))
+    Pestania.title = title
+
+
+def fix_wav_files(saved, default):
+    """Lista de samples del preset, del largo actual y con rutas existentes."""
+    result = list(default)
+    if not isinstance(saved, list):
+        return result
+    by_name = {}
+    for root, _dirs, files in os.walk(os.path.join("assets", "samples")):
+        for f in files:
+            by_name.setdefault(f.lower(), os.path.join(root, f).replace(os.sep, "/"))
+    for i, path in enumerate(saved[:len(result)]):
+        if isinstance(path, str):
+            if os.path.isfile(path):
+                result[i] = path
+            elif os.path.basename(path).lower() in by_name:      # p.ej. rutas de versiones viejas
+                result[i] = by_name[os.path.basename(path).lower()]
+    return result
+
+
+def fix_step_grid(saved, default, as_int=False, lo=None, hi=None):
+    """Per-pattern step values -> [patterns][16] like the default.
+
+    Old presets (2025) stored an extra list per pattern ([[v, v, ...]]); missing patterns or
+    steps take the default value; values are clamped to lo..hi."""
+    result = copy.deepcopy(default)
+    if not isinstance(saved, list):
+        return result
+    for p, row in enumerate(saved[:len(result)]):
+        while isinstance(row, list) and len(row) == 1 and isinstance(row[0], list):
+            row = row[0]
+        if not isinstance(row, list):
+            continue
+        for st, v in enumerate(row[:len(result[p])]):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                continue
+            if lo is not None:
+                v = max(lo, v)
+            if hi is not None:
+                v = min(hi, v)
+            result[p][st] = int(round(v)) if as_int else v
+    return result
+
+
+def read_preset_file(file_path):
+    """Lee .btb (BTB1 + zlib) o .json. Lanza ValueError si el archivo no es válido."""
+    import zlib
+    with open(file_path, "rb") as f:
+        raw = f.read()
+    try:
+        if raw[:4] == b"BTB1":
+            data = json.loads(zlib.decompress(raw[4:]).decode("utf-8"))
+        else:
+            data = json.loads(raw.decode("utf-8"))
+    except (zlib.error, UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ValueError(f"archivo no valido o corrupto: {e}") from e
+    if not isinstance(data, dict) or "Patt.mtx_p" not in data:
+        raise ValueError("no es un preset de BottleBeats")
+    return data
+
+
+def write_preset_file(file_path, preset_data):
+    """Escritura atómica: si algo falla, el archivo anterior queda intacto."""
+    import zlib
+    json_data = json.dumps(preset_data, default=_to_builtin).encode("utf-8")
+    tmp = file_path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(b"BTB1")
+        f.write(zlib.compress(json_data))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, file_path)
+
+
 def preset_data_(title):
         from config.variables import Color, Seq, Patt, Synth, Synth_2, Samples, Sound, Pestania, Bottle_SQ2
         from config.variables import Track_0, Track_1, Track_2, Track_3, lfo_envs, lfos
@@ -491,7 +643,13 @@ def preset_data_(title):
             "synth2_lfo_cut_targets": serialize_synth_targets(Synth_2.lfo_cut_targets),
             "synth2_lfo_res_targets": serialize_synth_targets(Synth_2.lfo_res_targets),
             "lfo_list": [make_serializable(lfos[i], i) for i in range(len(lfos))],
-            "lfo_envelope_list": [make_serializable_lfo_envelope(lfo_envs[i], i) for i in range(len(lfo_envs))]      
+            "lfo_envelope_list": [make_serializable_lfo_envelope(lfo_envs[i], i) for i in range(len(lfo_envs))],
+            "Color.gn_": Color.gn,
+            "preset_version": PRESET_VERSION,
+            "fx": fx_data(Seq, Sound),
+            "synth_extra": synth_extra_data(Synth),
+            "synth2_extra": synth_extra_data(Synth_2),
+            "drum_synth": DRUMS_data(),
         }
 
         #debug_prints(Synth, 1, "Guardar fichero")
@@ -529,10 +687,6 @@ def debug_prints(obj, syid, accion: str):
     print("🔍 ===============================\n")
 
 def guardar_btb_preset():
-    import os
-    import json
-    import zlib
-    import time
     import tkinter as tk
     from tkinter import filedialog
     from config.variables import Seq, Botones, pygame
@@ -557,32 +711,27 @@ def guardar_btb_preset():
         return None
 
     # --- Obtener nombre sin extensión
-    file_name = os.path.basename(file_path)
-    title_without_ext = os.path.splitext(file_name)[0]
+    title_without_ext = os.path.splitext(os.path.basename(file_path))[0]
 
-    # --- Generar los datos del preset
-    preset_data = preset_data_(title_without_ext)
-
-    # --- Convertir a JSON y comprimir
-    json_data = json.dumps(preset_data, indent=2, default=str).encode("utf-8")
-    compressed_data = zlib.compress(json_data)
-
-    # --- Guardar con encabezado BTB1
-    with open(file_path, "wb") as f:
-        f.write(b"BTB1")          # Firma para validar formato
-        f.write(compressed_data)  # Contenido comprimido
+    try:
+        write_preset_file(file_path, preset_data_(title_without_ext))
+    except Exception as e:
+        import traceback
+        print(f"❌ Error al guardar el preset: {e}")
+        traceback.print_exc()
+        return None
 
     print(f"✅ Preset guardado en: {file_path}")
     return file_path
 
 
-def cargar_btb_preset():  
-    import zlib
-   
+def cargar_btb_preset():
+    from config.variables import Seq, Botones, Pestania, pygame
+
     root = tk.Tk()
     root.withdraw()
     file_path = filedialog.askopenfilename(
-        filetypes=[("BottleBeats Preset", "*.btb")],
+        filetypes=[("BottleBeats Preset", "*.btb *.json"), ("Todos los archivos", "*.*")],
         title="Cargar preset BottleBeats"
     )
     root.destroy()
@@ -592,32 +741,43 @@ def cargar_btb_preset():
         return None
 
     try:
-        with open(file_path, "rb") as f:
-            header = f.read(4)
-            if header != b"BTB1":
-                print("⚠️ Archivo no válido o corrupto.")
-                return None
-
-            compressed_data = f.read()
-            json_data = zlib.decompress(compressed_data)
-            data = json.loads(json_data.decode("utf-8"))
-
-       
-        # 🔥 Llama tu función de carga directamente
-        load_preset(data)
-
-        print(f"✅ Preset cargado desde: {file_path}")
-        return data
-
-    except (zlib.error, json.JSONDecodeError) as e:
-        print(f"⚠️ Error al descomprimir o leer el archivo: {e}")
+        data = read_preset_file(file_path)
+    except (OSError, ValueError) as e:
+        print(f"⚠️ No se pudo leer {file_path}: {e}")
         return None
+
+    # Parar antes de tocar los datos que usa el hilo del secuenciador
+    if Seq.playing:
+        Botones.stop_now(Seq, pygame)
+        time.sleep(0.3)
+
+    # Copia del estado actual por si la carga falla a mitad de camino
+    backup = json.loads(json.dumps(preset_data_(Pestania.title), default=_to_builtin))
+    try:
+        load_preset(data)
     except Exception as e:
         import traceback
-        print("❌ Error inesperado al cargar el preset:", e)
+        print("❌ Error al cargar el preset, se restaura el estado anterior:", e)
         traceback.print_exc()
+        try:
+            load_preset(backup)
+        except Exception as e2:
+            print("❌ No se pudo restaurar el estado anterior:", e2)
         return None
-   
+
+    print(f"✅ Preset cargado desde: {file_path}")
+    return data
+
+
+def _reapply_skin(Color):
+    """The skin defines every UI color: re-apply it so a stale color stored in an
+    old preset or settings file (e.g. a black step led) can't override it."""
+    from src.colores_ import apply_skin, SKINS
+    try:
+        idx = int(Color.skin_selected)
+    except (TypeError, ValueError):
+        idx = 0
+    apply_skin(Color, idx if 0 <= idx < len(SKINS) else 0)
 
 
 def load_settings(Color):
@@ -649,6 +809,16 @@ def load_settings(Color):
             Color.ton_txt = settings_data["cton"]
             Color.vol_pan_ton_rect = settings_data["cr"]
             Color.skin_selected = settings_data["skin"]
+            _reapply_skin(Color)
+            from src import i18n
+            i18n.set_lang(settings_data.get("lang", "en"))
+            from src import knobs
+            knobs.set_style(int(settings_data.get("knob", 0)))
+            from src import faders
+            faders.set_style(int(settings_data.get("fader", 0)))
+            from src import display_
+            import pygame as _pg
+            display_.set_zoom(_pg, int(settings_data.get("zoom", 0)))
             print(f"Load settings ok")
     except FileNotFoundError:
         print(f"No find settings file")
@@ -676,6 +846,10 @@ def save_settings(Color):
         "cton": Color.ton_txt,
         "cr": Color.vol_pan_ton_rect,
         "skin": Color.skin_selected,
+        "lang": __import__("src.i18n", fromlist=["LANG"]).LANG,
+        "knob": __import__("src.knobs", fromlist=["STYLE"]).STYLE,
+        "fader": __import__("src.faders", fromlist=["STYLE"]).STYLE,
+        "zoom": __import__("src.display_", fromlist=["ZOOM"]).ZOOM,
     }
     m_file = f"config/settings.json"
     with open(m_file, "w") as f:
@@ -759,23 +933,30 @@ def load_preset(memory_file=None):
     from src.tracker import Tracker
    
     if isinstance(memory_file, dict):
-        preset_data = memory_file
-        print("✅ Usando diccionario directamente")
+        loaded = memory_file
     else:
-        with open(memory_file, "r") as f:
-            preset_data = json.load(f)
-        print("✅ Archivo JSON cargado")
+        loaded = read_preset_file(memory_file)
 
-    print(f"🔍 Tipo de preset_data: {type(preset_data)}")
-    print(f"🔍 Claves disponibles: {list(preset_data.keys())[:5]}")  # Primeras 5 claves
+    # Presets de versiones anteriores: las claves que faltan toman el valor inicial de la app
+    if _PRESET_DEFAULTS is not None:
+        preset_data = copy.deepcopy(_PRESET_DEFAULTS)
+        preset_data.update(loaded)
+        missing = [k for k in _PRESET_DEFAULTS if k not in loaded]
+        if missing:
+            print(f"ℹ️ Preset de una version anterior: {len(missing)} valores por defecto")
+    else:
+        preset_data = loaded
+
+    default_wavs = _PRESET_DEFAULTS["Samples.wav_files"] if _PRESET_DEFAULTS else Samples.wav_files
+    preset_data["Samples.wav_files"] = fix_wav_files(preset_data.get("Samples.wav_files"), default_wavs)
 
     # Ahora sí, cargar los datos      
     Patt.mtx_p = preset_data["Patt.mtx_p"]
     Patt.mtx_p_2 = preset_data["Patt.mtx_p2"]
     Patt.mtx_synth = preset_data["Patt.mtx_synth"]
-    Synth.patt_notes_fq = preset_data["Synth_notes"]
-    Synth.value_cut = preset_data["Synth_cut"]
-    Synth.value_res = preset_data["Synth_res"]
+    Synth.patt_notes_fq = fix_step_grid(preset_data["Synth_notes"], _PRESET_DEFAULTS["Synth_notes"] if _PRESET_DEFAULTS else Synth.patt_notes_fq, as_int=True, lo=0, hi=len(Synth.NOTES) - 1)
+    Synth.value_cut = fix_step_grid(preset_data["Synth_cut"], _PRESET_DEFAULTS["Synth_cut"] if _PRESET_DEFAULTS else Synth.value_cut, lo=Synth.CUT_MIN, hi=Synth.CUT_MAX)
+    Synth.value_res = fix_step_grid(preset_data["Synth_res"], _PRESET_DEFAULTS["Synth_res"] if _PRESET_DEFAULTS else Synth.value_res, lo=Synth.RES_MIN, hi=Synth.RES_MAX)
     Synth.waveform = preset_data["Synth_wave"]
     Synth.hpf_val = preset_data["hpf_val"]
     Synth.max_steps = preset_data["Synth_max_steps"]
@@ -821,9 +1002,9 @@ def load_preset(memory_file=None):
     Synth.chorus_enabled = preset_data["Synth_chorus_en"]
     Synth.delay_enabled = preset_data["Synth_delay_en"]
     Synth.lofi_fx_enabled = preset_data["Synth_lofi_fx_en"]
-    Synth_2.patt_notes_fq = preset_data["Synth_notes2"]
-    Synth_2.value_cut = preset_data["Synth_cut2"]
-    Synth_2.value_res = preset_data["Synth_res2"]
+    Synth_2.patt_notes_fq = fix_step_grid(preset_data["Synth_notes2"], _PRESET_DEFAULTS["Synth_notes2"] if _PRESET_DEFAULTS else Synth_2.patt_notes_fq, as_int=True, lo=0, hi=len(Synth_2.NOTES) - 1)
+    Synth_2.value_cut = fix_step_grid(preset_data["Synth_cut2"], _PRESET_DEFAULTS["Synth_cut2"] if _PRESET_DEFAULTS else Synth_2.value_cut, lo=Synth_2.CUT_MIN, hi=Synth_2.CUT_MAX)
+    Synth_2.value_res = fix_step_grid(preset_data["Synth_res2"], _PRESET_DEFAULTS["Synth_res2"] if _PRESET_DEFAULTS else Synth_2.value_res, lo=Synth_2.RES_MIN, hi=Synth_2.RES_MAX)
     Synth_2.waveform = preset_data["Synth_wave2"]
     Synth_2.hpf_val = preset_data["hpf_val2"]
     Synth_2.max_steps = preset_data["Synth_max_steps2"]
@@ -869,8 +1050,17 @@ def load_preset(memory_file=None):
     Synth_2.chorus_enabled = preset_data["Synth_2_chorus_en"]
     Synth_2.delay_enabled = preset_data["Synth_2_delay_en"]
     Synth_2.lofi_fx_enabled = preset_data["Synth_2_lofi_fx_en"]
+    # Song positions: older presets saved 64, the app has S_LONG (132) -> pad with pattern 1;
+    # pattern numbers 1..32, position / total inside the song.
+    n_pos = len(_PRESET_DEFAULTS["Seq.patt_state"]) if _PRESET_DEFAULTS else len(Seq.patt_state)
+    saved_state = preset_data.get("Seq.patt_state") if isinstance(preset_data.get("Seq.patt_state"), list) else []
+    Seq.patt_state = [1] * n_pos
+    for i, v in enumerate(saved_state[:n_pos]):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            Seq.patt_state[i] = max(1, min(32, int(v)))
+    preset_data["Seq.apt"] = max(1, min(n_pos, int(preset_data.get("Seq.apt") or 1)))
+    preset_data["Seq.tpt"] = max(1, min(n_pos, int(preset_data.get("Seq.tpt") or 1)))
     Seq.apt = 1
-    Seq.patt = 1
     Seq.patt = Seq.patt_state[Seq.apt - 1]
     Seq.reset_all_steps()
     Seq.pattern_num = Seq.patt
@@ -878,7 +1068,6 @@ def load_preset(memory_file=None):
     Seq.tpt = preset_data["Seq.tpt"]
     Bottle_SQ2.sq2_note = preset_data["SQ2.sq2_note"]
     Bottle_SQ2.txt2_note = preset_data["SQ2.txt2_note"]
-    Seq.patt_state = preset_data["Seq.patt_state"]
     Samples.wav_files = preset_data["Samples.wav_files"]
     Seq.sq1_ch_vols = preset_data.get("Seq.sq1_ch_vols", [1.0] * 24)
     Bottle_SQ2.sq2_ch_vols = preset_data.get("SQ2.sq2_ch_vols", [1.0] * 4)
@@ -911,9 +1100,17 @@ def load_preset(memory_file=None):
     Color.ton_txt = preset_data["cton"]
     Color.vol_txt = preset_data["cvol"]
     Color.pan_txt = preset_data["cpan"]
+    Color.gn = preset_data.get("Color.gn_", Color.gn)
     Color.skin_selected = preset_data["skin"]
+    _reapply_skin(Color)
     select_bank = preset_data["select_bank"]
     Sound.load_samples_banks(select_bank)
+    Sound.toggle_revb_fx(Samples)          # la reverb usa los samples del preset
+    apply_fx_data(preset_data.get("fx"), Seq, Sound)
+    apply_synth_extra(Synth, preset_data.get("synth_extra"))
+    apply_synth_extra(Synth_2, preset_data.get("synth2_extra"))
+    from src.drum_synth import DRUMS
+    DRUMS.from_data(preset_data.get("drum_synth"), Sound)
     Pestania.title = preset_data["Title"]
     Tracker.max_steps = preset_data["Tracker_max_steps"]
     Track_0.solo = preset_data["t0_solo"]
@@ -1067,6 +1264,7 @@ def load_preset(memory_file=None):
         lfo_env.step_reset = lfo_env_data.get("step_reset", 16)
         lfo_env.speed = lfo_env_data.get("speed", lfo_env.BASE_SPEED)
         lfo_env.progress = lfo_env_data.get("progress", 0.0)
+        lfo_env.smooth = bool(lfo_env_data.get("smooth", False))
         
         # Reconstruir targets
         lfo_env.targets = []

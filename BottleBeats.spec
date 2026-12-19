@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Build: py -m PyInstaller BottleBeats.spec   (or run build.ps1)
-# The exe reads assets/, config/ and presets/ from the folder it lives in.
+# The exe reads assets/, config/ and presets/ from the folder it lives in (dist/BottleBeats/).
 
 a = Analysis(
     ['main.py'],
@@ -17,19 +17,19 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+# One-folder build: BottleBeats.exe + _internal/. Starts fast (nothing is unpacked to %TEMP%
+# on every launch, which antivirus scanning made slow and could fail with
+# "Failed to start embedded python interpreter").
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='BottleBeats',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -37,4 +37,13 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['assets/icon/bottlebeats.ico'],
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name='BottleBeats',
 )

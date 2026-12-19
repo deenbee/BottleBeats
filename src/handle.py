@@ -13,7 +13,21 @@ def restart_audio_stream():
         time.sleep(0.01)  # 10ms de pausa
         Sound.start_stream(Pestania)
 
+def prewarm_reverb_jobs():
+    """(channel, tono) pairs the sequencers will trigger with reverb on."""
+    from config.variables import Patt, Bottle_SQ2, Samples
+    jobs = [(ch, Seq.sq1_tones[ch]) for ch in range(Patt.seq1_channels)]
+    patt = max(Seq.patt - 1, 0)
+    for ch in range(Patt.seq2_channels):
+        for note in Bottle_SQ2.sq2_note[patt][ch]:
+            jobs.append((ch + Patt.seq1_channels, note))
+    Sound.prewarm_reverb(jobs, Seq, Samples)
+
 def ready_to_play():
+    try:
+        prewarm_reverb_jobs()
+    except Exception as e:
+        print(f"Prewarm reverb: {e}")
     Seq.playing = True
     Botones.write_mode = False               # Quita el modo de escritura
     Botones.color_write = Botones.off_color  # Quita el color de escritura
@@ -25,7 +39,7 @@ def handle_input(pos, pygame):
     # Boton play funciona si dichas pestañas estan activas
     if (Pestania.sequencer_1 or Pestania.sequencer_2 or Pestania.mixer or
         Pestania.song or Pestania.synth[0] or Pestania.synth[1] or
-        Pestania.fx or Pestania.lfo or Pestania.game or Pestania.tracker):
+        Pestania.fx or Pestania.lfo or Pestania.game or Pestania.tracker or Pestania.drums):
 
         if PLAY_BUTTON.collidepoint(pos):
             Botones.active_save = False
@@ -39,6 +53,9 @@ def handle_input(pos, pygame):
               
         
     if Pestania.about == True:
+        from config.variables import ver
+        if ver.handle_donate_click(pos):           # donate button: open PayPal, stay in About
+            return
         if ABOUT_REC1.collidepoint(pos): # Para salir de about regresar al secuenciador 1
             Pestania.sequencer_1 = True
             Pestania.about = False

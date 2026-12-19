@@ -1,3 +1,5 @@
+from src.faders import fader_track, fader_cap
+from src.i18n import tr
 import pygame
  
 
@@ -59,16 +61,18 @@ def draw_solo_mixer(screen, x, y, channel, Seq):
 
 def draw_master_slider(screen, font, Color, Seq):
     from config.variables import MASTER_LX, MASTER_LY, MASTER_LW, MASTER_LH, MASTER_SEL_W, MASTER_SEL_H, FADER_RECORRIDO
-    pygame.draw.rect(screen, Color.w, (MASTER_LX, MASTER_LY, MASTER_LW * FADER_RECORRIDO, MASTER_LH))
+    _trk = fader_track(screen, Color.w, (MASTER_LX, MASTER_LY, MASTER_LW * FADER_RECORRIDO, MASTER_LH))
+    from config.variables import Sound
+    from src.vu_meter import MASTER_METER
+    MASTER_METER.draw(screen, font, MASTER_LX, MASTER_LY, MASTER_LW * FADER_RECORRIDO, Sound)   # stereo VU on the line
 
     level = volumen_master_a_x(Seq.m_vol, MASTER_LX, MASTER_LW * FADER_RECORRIDO)
-    pygame.draw.rect(screen, Color.w, (level - (MASTER_SEL_W / 2), MASTER_LY - (MASTER_SEL_H / 2), MASTER_SEL_W, MASTER_SEL_H))
-    pygame.draw.rect(screen, "black", (level - (MASTER_SEL_W / 2) + 7, MASTER_LY - (MASTER_SEL_H / 2), 2, MASTER_SEL_H))
-    text = font.render("Master volume", True, Color.w)
+    fader_cap(screen, Color.w, (level - (MASTER_SEL_W / 2), MASTER_LY - (MASTER_SEL_H / 2), MASTER_SEL_W, MASTER_SEL_H), _trk)
+    text = font.render(tr("Master volume"), True, Color.w)
     screen.blit(text, (MASTER_LX, MASTER_LY - 25))
 
     _, channel_y = mixer_a(0) # Calcula la posicion del mixer superior
-    chtext = font.render("Channels levels", True, Color.w)
+    chtext = font.render(tr("Channels levels"), True, Color.w)
     screen.blit(chtext, (MASTER_LX, channel_y - 35))
 
 def draw_sup_sliders(screen, font, Color, Seq):
@@ -77,15 +81,14 @@ def draw_sup_sliders(screen, font, Color, Seq):
         x, y = mixer_a(channel) # Calcula la posicion del mixer superior
         text = font.render(f"{channel+1}", True, Color.w)
         screen.blit(text, (x - 5, y - 15))      
-        pygame.draw.rect(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
             
         draw_solo_mixer(screen, x, y, channel, Seq)
             
         level = volumen_a_y(Seq.sq1_ch_vols[channel], y, MX_LINE_H * FADER_RECORRIDO)
 
         color = "green" if Seq.active_ch[channel] == True and Seq.playing else Color.w
-        pygame.draw.rect(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H))
-        pygame.draw.rect(screen, "black", (x - (MX_LSEL_W / 2) + 1, level + 3, MX_LSEL_W, 2))
+        fader_cap(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H), _trk)
         #print("Volumes de ", channel, " valor", Seq.channel_volumes[channel])
 
 def draw_inf_sliders(screen, font, Color, Seq, Bottle_SQ2):
@@ -94,36 +97,59 @@ def draw_inf_sliders(screen, font, Color, Seq, Bottle_SQ2):
         x, y, ch = mixer_b(channel) # Calcula la posicion del mixer inferior
         text = font.render(f"{ch+1}", True, Color.w)
         screen.blit(text, (x - 5, y - 15))  
-        pygame.draw.rect(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
             
         draw_solo_mixer(screen, x, y, ch, Seq)
         level = volumen_a_y(Seq.sq1_ch_vols[ch], y, MX_LINE_H * FADER_RECORRIDO)
         color = "green" if Seq.active_ch[ch] == True and Seq.playing else Color.w
-        pygame.draw.rect(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H))
-        pygame.draw.rect(screen, "black", (x - (MX_LSEL_W / 2) + 1, level + 3, MX_LSEL_W, 2))
+        fader_cap(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H), _trk)
         #print("Volumes de ", ch, " valor", Seq.channel_volumes[ch])
 
     for ch_sq2 in range(4):
         x, y, ch = mixer_b(ch_sq2 + 10) # Calcula la posicion del mixer inferior
         text = font.render(f"{ch+1}", True, Color.w)
         screen.blit(text, (x - 5, y - 15))  
-        pygame.draw.rect(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (x, y, MX_LINE_W, MX_LINE_H * FADER_RECORRIDO))
         draw_solo_mixer(screen, x, y, ch, Seq)
         level = volumen_a_y(Bottle_SQ2.sq2_ch_vols[ch_sq2], y, MX_LINE_H * FADER_RECORRIDO)
         color = "green" if Seq.active_ch[ch] == True and Seq.playing else Color.w
-        pygame.draw.rect(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H))
-        pygame.draw.rect(screen, "black", (x - (MX_LSEL_W / 2) + 1, level + 3, MX_LSEL_W, 2))
+        fader_cap(screen, color, (x - (MX_LSEL_W / 2) + 1, level, MX_LSEL_W, MX_LSEL_H), _trk)
        
 
 def handle_check_allchannels(Seq, Sound):
-    for channels in range(Sound.largo):
-        if Seq.solo[channels] == True:
-            Seq.ply_all = False  # Hay al menos un canal en solo
-            break
-    else:
-        Seq.ply_all = True  # Ningún canal está en solo, reproducir todos
+    from config.variables import Synth, Synth_2
+    # Hay al menos un canal (o un synth) en solo -> solo suenan los que tienen solo
+    Seq.ply_all = not (any(Seq.solo[:Sound.largo]) or Synth.solo or Synth_2.solo)
 
 
+
+
+def _solo_rects():
+    """Clickable solo buttons of the mixer: 28 channel dots + the two synth Solo buttons."""
+    from config.variables import MX_LINE_H, FADER_RECORRIDO, Synth, Synth_2
+    rects = []
+    for ch in range(14):
+        x, y = mixer_a(ch)
+        rects.append(pygame.Rect(x - 1, y + MX_LINE_H * FADER_RECORRIDO + 4, 5, 6))
+    for ch in range(14):
+        x, y, _ = mixer_b(ch)
+        rects.append(pygame.Rect(x - 1, y + MX_LINE_H * FADER_RECORRIDO + 4, 5, 6))
+    return rects + [Synth.mixer_solo_rect(), Synth_2.mixer_solo_rect()]
+
+
+def draw_solo_tooltip(Pestania, screen, font_bold):
+    """'Solo' tooltip next to the mouse when it is over a solo button of the mixer."""
+    if not Pestania.mixer or Pestania.confirm_close:
+        return
+    mx, my = pygame.mouse.get_pos()
+    if not any(r.inflate(6, 6).collidepoint(mx, my) for r in _solo_rects()):
+        return
+    txt = font_bold.render(tr("Solo"), True, (255, 255, 255))
+    box = pygame.Rect(mx + 10, my - 18, txt.get_width() + 8, txt.get_height() + 4)
+    box.clamp_ip(screen.get_rect())
+    pygame.draw.rect(screen, (30, 30, 30), box)
+    pygame.draw.rect(screen, (0, 200, 0), box, 1)
+    screen.blit(txt, (box.x + 4, box.y + 2))
 
 
 def handle_mixer_solo(pos, Seq, Sound):

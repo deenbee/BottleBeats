@@ -106,21 +106,12 @@ def lfo_env_reset_all(lfo_envs):
 # MOTOR DE AUDIO
 # =========================
 def audio_engine_thread():
-    """ Bucle continuo para procesar ecos y LFO. """
+    """ Bucle continuo para los LFO. Los ecos del delay se programan al disparar
+    la nota (Synthesizers.save_delay) y los reproduce el callback de audio. """
     last_time = time.perf_counter()
 
     while True:
         current_time = time.perf_counter()
-
-        # Procesar delay y efectos de Synth 1
-        if Synth.delay_enabled and Synth.active_echoes:
-            Synth.process_audio(current_time, Sound)
-
-        # Procesar delay y efectos de Synth 2
-        if Synth_2.delay_enabled and Synth_2.active_echoes:
-            Synth_2.process_audio(current_time, Sound)
-
-       
         last_time = lfo_engine_update(current_time, last_time)
 
         time.sleep(0.003)  # pequeño sleep para no saturar CPU
@@ -132,6 +123,19 @@ def advance_lfo_env_steps(lfo_envs):
                 env.step_index += 1
             else:
                 env.reset()
+
+_step_errors = {}
+
+
+def _report_step_error():
+    """Print each distinct error once (with its traceback), then just count repeats."""
+    import traceback
+    key = traceback.format_exc().strip().splitlines()[-1]
+    _step_errors[key] = _step_errors.get(key, 0) + 1
+    if _step_errors[key] == 1:
+        print("Error en el secuenciador (la reproduccion continua):")
+        traceback.print_exc()
+
 
 def sequencer(lock, update_fn):
     """ Motor de reloj independiente para disparar steps del secuenciador.
@@ -148,7 +152,11 @@ def sequencer(lock, update_fn):
 
         start = time.perf_counter()
         with lock:
-            update_fn(start, step_duration)
+            try:
+                update_fn(start, step_duration)
+            except Exception:
+                # A bad value in one step must not kill the sequencer thread (playback would stop).
+                _report_step_error()
 
         elapsed = time.perf_counter() - start
         sleep_time = step_duration - elapsed
@@ -214,13 +222,13 @@ def update_sequencer(current_time, step_duration):
          
             # Synth 1
             Seq.sy1_idx, Seq.disp_sy1_idx = next_step(Seq.sy1_idx, Synth, Seq)           # Limitamos el rango maximo y calculamos el random si esta activo
-            if Patt.mtx_synth[Seq.patt - 1][0][Seq.sy1_idx] == 1:     # Comprobamos si el step esta ativado
+            if Patt.mtx_synth[Seq.patt - 1][0][Seq.sy1_idx] == 1 and (Synth.solo or Seq.ply_all):     # step activo (y no silenciado por un solo)
                 Synth.play_synth(Seq.sy1_idx, Seq, Sound, current_time, step_duration)
                 Seq.act_channs[28] = True
                         
             # Synth 2
             Seq.sy2_idx, Seq.disp_sy2_idx = next_step(Seq.sy2_idx, Synth_2, Seq)                    
-            if Patt.mtx_synth[Seq.patt - 1][1][Seq.sy2_idx] == 1:      
+            if Patt.mtx_synth[Seq.patt - 1][1][Seq.sy2_idx] == 1 and (Synth_2.solo or Seq.ply_all):
                 Synth_2.play_synth(Seq.sy2_idx, Seq, Sound, current_time, step_duration)
                 Seq.act_channs[29] = True
 

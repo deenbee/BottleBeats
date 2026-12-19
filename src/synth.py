@@ -1,3 +1,6 @@
+from src.faders import fader_track, fader_cap
+from src.knobs import draw_knob, knob_body, knob_indicator
+from src.i18n import tr
 from scipy.signal import butter, lfilter
 import numpy as np
 import math
@@ -5,6 +8,7 @@ import pygame
 import random
 from functools import partial
 from src.effects_ import apply_lofi_tape
+from src import dsp
 from src.jsncodes import debug_prints
 from src.lfo_ import draw_lfo_buton, handle_lfo_click, LFO
 
@@ -18,6 +22,7 @@ class Synthesizers:
         
         Synthesizers._count += 1
         self.id = Synthesizers._count
+        self.solo = False                # Solo button in the mixer (like the channel solos)
         
         self.waveform = 0
         # Lofi variables
@@ -542,7 +547,7 @@ class Synthesizers:
 
 
     def draw_waveform_button(self, screen, font, Color):
-        text = font.render("Waveform", True, Color.w)
+        text = font.render(tr("Waveform"), True, Color.w)
         screen.blit(text, (self.WF_B.x + 2, self.WF_B.y - 14))
         if self.waveform == 0:
             text = font.render("Digital SAW", True, "red")
@@ -567,6 +572,7 @@ class Synthesizers:
         self.handle_lofi_enabled(Pestania)
         self.handle_sliders_lofi_click(Pestania, Seq, lfos)
         self.handle_gain_click(Pestania)
+        self.handle_mixer_solo(Pestania)
         self.handle_fx_tab_button(Pestania)
         self.handle_rand_step_button(Pestania, Seq)
         self.handle_waveform_button(Pestania)
@@ -608,7 +614,7 @@ class Synthesizers:
     def draw_rand_step_button(self, screen, font, Color, Seq):
         color = Color.rand if self.rand_enabled[Seq.patt-1] else (40, 40 ,40)
         pygame.draw.rect(screen, color, self.RAND_B)
-        text = font.render(f"Random", True, "black" if self.rand_enabled[Seq.patt-1] else "white")
+        text = font.render(tr("Random"), True, "black" if self.rand_enabled[Seq.patt-1] else "white")
         screen.blit(text, (self.RAND_B.x + 6, self.RAND_B.y + 5))
 
     def draw_limit_steps_buttons(self, Seq, font, font_bold2, Color, screen):
@@ -640,7 +646,7 @@ class Synthesizers:
                 self.max_steps[Seq.patt -1] += 1
 
     def draw_notes_buttons(self, font, Color, screen, Seq, Patt):
-        text = font.render(f"Notes", True, Color.w)
+        text = font.render(tr("Notes"), True, Color.w)
         screen.blit(text, (self.SY_CUT_X - 5 ,self.NOTE_SUP_Y - 15))
         limit = self.max_steps[Seq.patt -1]
         alpha_color = (*Color.inactive_steps, self.TRANSPARENT)
@@ -797,18 +803,8 @@ class Synthesizers:
     
     
     def apply_svf(self, signal, fs, cutoff, resonance):
-        
-        f = 2 * np.sin(np.pi * cutoff / fs)
-        q = 1 - resonance
-        low, band = 0.0, 0.0
-        out = np.zeros_like(signal)
-        
-        for i, sample in enumerate(signal):
-            high = sample - low - q * band
-            band += f * high
-            low += f * band
-            out[i] = low
-        return out
+        """Filtro estilo 303 (Chamberlin SVF, low-pass). Ver src/dsp.py"""
+        return dsp.svf_lowpass(signal, fs, cutoff, resonance)
 
     
     def play_synth(self, step, Seq, Sound, current_time, step_duration):
@@ -848,30 +844,45 @@ class Synthesizers:
         Sound.active_sounds.append((stereo, fs, 0))
 
         # --- 8. Guardar ecos externos ---
-        self.save_delay(stereo, fs, current_time, step_duration)
+        self.save_delay(stereo, fs, current_time, step_duration, Sound)
     
     
-    def save_delay(self, stereo, fs, current_time, step_duration):
-        if not self.delay_enabled:
+    def save_delay(self, stereo, fs, current_time, step_duration, Sound=None):
+        """Programa todos los ecos de la nota con precisión de muestra.
+
+        Misma lógica que antes (volumen inicial = mix, feedback aleatorio, paneo
+        aleatorio por repetición, jitter y wow & flutter), pero cada eco se
+        calcula al disparar la nota y el callback de audio lo reproduce en la
+        muestra exacta, sin depender de un hilo que consulta el reloj.
+        """
+        if not self.delay_enabled or Sound is None:
             return
-      
+
         mix = self.delay_mix                             # volumen del primer eco
         step_despues = int(self.delay_time) + 1          # cada cuántos steps, time sync + 1 no puede valer 0 por el slider
         feed_mix = mix * 0.15                            # Dar un poco mas de duracion segun el mix
         feedback = random.uniform(0.45 + feed_mix, 0.50 + feed_mix)      # cuánto baja el volumen en cada eco
-        feedback_stp_left = int(self.delay_feed_rp) + 1  # cantidad de repeticiones + 1 no puede valer 0 por el slider
+        repeats = int(self.delay_feed_rp) + 1            # cantidad de repeticiones + 1 no puede valer 0 por el slider
+        interval = step_duration * step_despues
 
-        self.active_echoes.append({
-            "stereo": stereo.copy(),
-            "fs": fs,
-            "volume": mix,
-            "feedback": feedback,
-            "repeats_left": feedback_stp_left,
-            "next_time": current_time + step_duration * step_despues,
-            "step_interval": step_duration * step_despues,
-            # Estado del LFO
-            "lfo_phase": random.uniform(0, 2 * math.pi),
-            })
+        mono = self.check_convert_to_mono(stereo)
+        volume = mix
+        lfo_phase = random.uniform(0, 2 * math.pi)       # Estado del LFO (wow & flutter)
+        offset = interval                                # segundos desde la nota hasta el eco
+        for _ in range(repeats):
+            if volume < 1e-4:                            # -80 dB: ya no se escucha
+                break
+            pan = random.uniform(-1.0 * self.delay_pan, 1.0 * self.delay_pan)
+            echo = np.clip(self.apply_pan(mono, pan) * volume, -1.0, 1.0).astype(np.float32)
+            Sound.schedule_echo(echo, round(offset * fs))
+
+            volume *= feedback
+            jitter = random.uniform(-self.jitter_amt, self.jitter_amt)   # Variación humana
+            lfo_offset = math.sin(lfo_phase) * self.lfo_depth
+            lfo_phase += 2 * math.pi * self.lfo_rate * interval
+            if lfo_phase > 2 * math.pi:
+                lfo_phase -= 2 * math.pi
+            offset = max(0.0, offset + interval + jitter + lfo_offset)
 
     def apply_pan(self, mono_signal, pan):
         """ mono_signal: array 1D  pan: -1.0 (L) ... 0.0 (C) ... +1.0 (R)        """
@@ -903,49 +914,6 @@ class Synthesizers:
         return mono
 
     
-    def process_audio(self, current_time, Sound):
-        if self.delay_enabled:
-            for echo in list(self.active_echoes):
-                if current_time >= echo["next_time"]:
-                    
-                    mono = self.check_convert_to_mono(echo)
-                    pan = random.uniform(-1.0 * self.delay_pan, 1.0 * self.delay_pan) 
-                    stereo = self.apply_pan(mono, pan)
-                    #print("Señal mono ", mono, " señal stereo ", stereo)
-
-                    self.play_echo(stereo, echo["fs"], echo["volume"], Sound)
-
-                    # preparar siguiente eco
-                    echo["volume"] *= echo["feedback"]
-                    echo["repeats_left"] -= 1
-
-                    # --- Variación humana ---
-                    jitter = random.uniform(-self.jitter_amt, self.jitter_amt)
-
-                    # Wow & flutter con LFO
-                    lfo_offset = math.sin(echo["lfo_phase"]) * self.lfo_depth
-
-                    # avanzar fase del LFO
-                    echo["lfo_phase"] += 2 * math.pi * self.lfo_rate * echo["step_interval"]
-                    if echo["lfo_phase"] > 2 * math.pi:
-                        echo["lfo_phase"] -= 2 * math.pi
-
-                    # siguiente tiempo del eco
-                    echo["next_time"] += echo["step_interval"] + jitter + lfo_offset
-                    
-                    if echo["repeats_left"] <= 0:
-                        self.active_echoes = [e for e in self.active_echoes if e is not echo]
-                
-        
-     
-        
-    # Reproduce un eco ya preparado
-    def play_echo(self, stereo, fs, volume, Sound):
-        echo = np.clip(stereo * volume, -1.0, 1.0).astype(np.float32)
-        Sound.active_sounds.append((echo, fs, 0))
-
-
-
     def draw_lofi_enabled(self, screen):
         if self.fx_tab == 2:
             color = (0, 255, 0) if self.lofi_fx_enabled[0] else (40, 40, 40)
@@ -1089,12 +1057,36 @@ class Synthesizers:
         elif not Pestania.confirm_close and Pestania.mixer and self.id == 0:
             self.draw_fx_title(screen, font_bold, f"Synth {self.id + 1}", Color, self.SLIDER_PMIX_GAIN_X, self.SLIDER_PMIX_GAIN_Y)   
             self.draw_one_slider(0.3, 0.7, "Gain", self.SLIDER_PMIX_GAIN_X, self.SLIDER_PMIX_GAIN_Y, self.gain, 1.0, font_bold, screen, Color)
+            self.draw_mixer_solo(screen, font_bold)
             self.draw_slider_mouse_text_value(self.gain_pressed, self.gain, screen, font_bold)
         elif not Pestania.confirm_close and Pestania.mixer and self.id == 1:
             dif_x = self.gain_x_dif
             self.draw_fx_title(screen, font_bold, f"Synth {self.id + 1}", Color, self.SLIDER_PMIX_GAIN_X + dif_x, self.SLIDER_PMIX_GAIN_Y)   
             self.draw_one_slider(0.3, 0.7, "Gain", self.SLIDER_PMIX_GAIN_X + dif_x, self.SLIDER_PMIX_GAIN_Y, self.gain, 1.0, font_bold, screen, Color)
+            self.draw_mixer_solo(screen, font_bold)
             self.draw_slider_mouse_text_value(self.gain_pressed, self.gain, screen, font_bold)
+
+    def mixer_solo_rect(self):
+        """Solo button under this synth's Gain fader in the mixer."""
+        x = self.SLIDER_PMIX_GAIN_X + (self.gain_x_dif if self.id == 1 else 0)
+        y = self.SLIDER_PMIX_GAIN_Y + self.SLIDER_LH * self.FADER_RECORRIDO + 10
+        return pygame.Rect(int(x) - 14, int(y), 30, 14)
+
+    def draw_mixer_solo(self, screen, font_bold):
+        r = self.mixer_solo_rect()
+        pygame.draw.rect(screen, (0, 170, 0) if self.solo else (60, 60, 60), r)
+        pygame.draw.rect(screen, (0, 255, 0) if self.solo else (110, 110, 110), r, 1)
+        txt = font_bold.render("Solo", True, (255, 255, 255))
+        screen.blit(txt, txt.get_rect(center=r.center))
+
+    def handle_mixer_solo(self, Pestania):
+        if Pestania.confirm_close or not Pestania.mixer:
+            return
+        if self.mixer_solo_rect().collidepoint(pygame.mouse.get_pos()):
+            from config.variables import Seq, Sound
+            from src.mixer import handle_check_allchannels
+            self.solo = not self.solo
+            handle_check_allchannels(Seq, Sound)
            
             
 
@@ -1186,13 +1178,12 @@ class Synthesizers:
     def draw_one_slider(self, POT_W, SEL_W, parm_text: str, slider_x, slider_y, sl_value, sl_max, font_bold, screen, Color, lfo_en=False, lfo_num=0):
         text = font_bold.render(f"{parm_text}", True, Color.w)
         screen.blit(text, (slider_x - 6, slider_y - 20))
-        pygame.draw.rect(screen, Color.g, (slider_x, slider_y, self.SLIDER_LW, self.SLIDER_LH * self.FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (slider_x, slider_y, self.SLIDER_LW, self.SLIDER_LH * self.FADER_RECORRIDO))
         y_base = slider_y - (self.SLIDER_SEL_H * 0.5)
         normalized_val = sl_value / sl_max if sl_max != 0 else 0.0
         level = y_base + (1.0 - normalized_val) * self.SLIDER_LH * self.FADER_RECORRIDO
         color = Color.y if parm_text == "Gain" else "white"
-        pygame.draw.rect(screen, color, (slider_x - (self.SLIDER_SEL_W * POT_W) + 1, level, self.SLIDER_SEL_W * SEL_W, self.SLIDER_SEL_H))
-        pygame.draw.rect(screen, "black", (slider_x - (self.SLIDER_SEL_W * POT_W) + 1, level + 3, self.SLIDER_SEL_W * SEL_W, 2))
+        fader_cap(screen, color, (slider_x - (self.SLIDER_SEL_W * POT_W) + 1, level, self.SLIDER_SEL_W * SEL_W, self.SLIDER_SEL_H), _trk)
 
         draw_lfo_buton(pygame, font_bold, screen, slider_x, slider_y, lfo_en, lfo_num, self.lfo_btn_enabled)
        
@@ -1362,15 +1353,14 @@ class Synthesizers:
                 
     def draw_slider_adsr(self, slider_value, max_val, slider_x, slider_y, pygame, screen, Color, font_bold, lfo_en: bool ,lfo_num):
         # Dibujar la barra de fondo
-        pygame.draw.rect(screen, Color.g, (slider_x, slider_y, self.SLIDER_LW, self.SLIDER_LH * self.FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (slider_x, slider_y, self.SLIDER_LW, self.SLIDER_LH * self.FADER_RECORRIDO))
         # Base para centrar el "pote"
         y_base = slider_y - (self.SLIDER_SEL_H / 2)
         # Normalizar valor respecto al máximo para posición del selector
         normalized_val = slider_value / max_val if max_val != 0 else 0.0
         level = y_base + (1.0 - normalized_val) * self.SLIDER_LH * self.FADER_RECORRIDO
         # Dibujar el "pote"
-        pygame.draw.rect(screen, "white", (slider_x - (self.SLIDER_SEL_W / 2) + 1, level, self.SLIDER_SEL_W, self.SLIDER_SEL_H))
-        pygame.draw.rect(screen, "black", (slider_x - (self.SLIDER_SEL_W / 2) + 1, level + 3, self.SLIDER_SEL_W, 2))
+        fader_cap(screen, "white", (slider_x - (self.SLIDER_SEL_W / 2) + 1, level, self.SLIDER_SEL_W, self.SLIDER_SEL_H), _trk)
 
         draw_lfo_buton(pygame, font_bold, screen, slider_x, slider_y, lfo_en, lfo_num, self.lfo_btn_enabled)
 
@@ -1522,14 +1512,7 @@ class Synthesizers:
             angle -= 240
             center = self.HPF_X, self.HPF_Y
             color_ = self.draw_color_knobs(Color)
-            pygame.draw.circle(screen, color_, center, self.RADIUS)
-
-            # Calcular la posición del punto rojo
-            inner_radius = self.RADIUS - 6
-            rad = math.radians(angle)
-            x = center[0] + inner_radius * math.cos(rad)
-            y = center[1] + inner_radius * math.sin(rad)
-            pygame.draw.circle(screen, "red", (int(x), int(y)), 2)
+            draw_knob(screen, center, self.RADIUS, angle, color_, "red", start=self.HPF_MIN * intensidad - 240)
 
 
             
@@ -1565,7 +1548,7 @@ class Synthesizers:
         if step < limit:                    
             if Patt.mtx_synth[Seq.patt -1][self.id][step] == 1:
                 color = self.draw_color_knobs(Color)               
-                pygame.draw.circle(screen, color, center, radius) # Dibuja el pote (círculo negro)
+                knob_body(screen, center, radius, color)
             else: # Si el step no esta activo queda transparente el knob
                 self.draw_circle_alpha(screen, alpha_color, center, radius)
         else: # Todos los step que estan pasado del limite asignado quedan transparentes
@@ -1584,20 +1567,14 @@ class Synthesizers:
                 value = max(self.RES_MIN, min(self.RES_MAX, value))
                 angle = value * intensidad
                 angle -= 210   # centrar el ángulo de -135° a +135° (DEPENDE DEL RANGO DE VALORES)
+                start = self.RES_MIN * intensidad - 210
 
                 # 👉 mover el centro según el step
                 center = (self.SY_RES_X + step * (radius * 2 + 1), self.SY_RES_Y)
                 self.draw_active_knobs(step, limit, center, radius, Color, Patt, Seq, screen) # Controla los colores de los knobs activos segun el estado del step
                 
-                # Calcular la posición del punto rojo
-                inner_radius = radius - 6
-                rad = math.radians(angle)
-                x = center[0] + inner_radius * math.cos(rad)
-                y = center[1] + inner_radius * math.sin(rad)
-                            
-                # Dibujar el punto indicador
                 color = self.draw_active_index_knobs(step, Pestania, Seq)
-                pygame.draw.circle(screen, color, (int(x), int(y)), 2)
+                knob_indicator(screen, center, radius, angle, color, start)
 
     def handle_res_knobs_click(self, pygame, pos, Pestania):
         if not Pestania.confirm_close and Pestania.synth[self.id]:
@@ -1693,20 +1670,14 @@ class Synthesizers:
                 value = max(self.CUT_MIN, min(self.CUT_MAX, value))
                 angle = value * intensidad
                 angle -= 230   # centrar el ángulo de -135° a +135° (DEPENDE DEL RANGO DE VALORES)
+                start = self.CUT_MIN * intensidad - 230
 
                 # 👉 mover el centro según el step
                 center = (self.SY_CUT_X + step * (radius * 2 + 1), self.SY_CUT_Y)
                 self.draw_active_knobs(step, limit, center, radius, Color, Patt, Seq, screen) # Controla los colores de los knobs activos segun el estado del step
   
-                # Calcular la posición del punto rojo
-                inner_radius = radius - 6
-                rad = math.radians(angle)
-                x = center[0] + inner_radius * math.cos(rad)
-                y = center[1] + inner_radius * math.sin(rad)
-                
-                # Dibujar el punto indicador
                 color = self.draw_active_index_knobs(step, Pestania, Seq)
-                pygame.draw.circle(screen, color, (int(x), int(y)), 2)
+                knob_indicator(screen, center, radius, angle, color, start)
                 
              
     def check_step_synth_id(self, Seq):

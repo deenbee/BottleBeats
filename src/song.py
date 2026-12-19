@@ -1,3 +1,4 @@
+from src.i18n import tr
 from config.variables import SP_WIDTH, SP_MARGIN, SP_HEIGHT, S_LONG, SP_X, SP_Y
 
 def draw_song_x_y(i):
@@ -11,12 +12,12 @@ def draw_song(Pestania, Seq, font, font_bold, screen, pygame):
     if not Pestania.song or Pestania.confirm_close:
         return
 
-    text = font_bold.render(f"Song position:", True, "white")
+    text = font_bold.render(tr("Song position") + ":", True, "white")
     screen.blit(text, (SP_X, SP_Y - SP_HEIGHT - 15))
     text = font_bold.render(f"{Seq.apt}", True, "red")
     screen.blit(text, (SP_X + 120, SP_Y - SP_HEIGHT - 15))
 
-    text = font_bold.render(f"Pattern:", True, "white")
+    text = font_bold.render(tr("Pattern") + ":", True, "white")
     screen.blit(text, (SP_X * 6, SP_Y - SP_HEIGHT - 15))
     text = font_bold.render(f"{Seq.patt_state[Seq.apt - 1]}", True, "green")
     screen.blit(text, (SP_X * 6 + 60, SP_Y - SP_HEIGHT - 15))

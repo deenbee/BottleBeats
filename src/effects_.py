@@ -1,6 +1,8 @@
-import glob
-from platform import python_branch
+from src.faders import fader_track, fader_cap
+from src.knobs import draw_knob
+from src.i18n import tr
 import numpy as np
+from src import dsp
 import pygame
 import math
 
@@ -116,13 +118,12 @@ def draw_one_slider(POT_W, SEL_W, parm_text: str, slider_x, slider_y, sl_value, 
 
         text = font_bold.render(f"{parm_text}", True, Color.w)
         screen.blit(text, (slider_x - 6, slider_y - 20))
-        pygame.draw.rect(screen, Color.g, (slider_x, slider_y, Synth.SLIDER_LW, Synth.SLIDER_LH * Synth.FADER_RECORRIDO))
+        _trk = fader_track(screen, Color.g, (slider_x, slider_y, Synth.SLIDER_LW, Synth.SLIDER_LH * Synth.FADER_RECORRIDO))
         y_base = slider_y - (Synth.SLIDER_SEL_H * 0.5)
         normalized_val = sl_value / sl_max if sl_max != 0 else 0.0
         level = y_base + (1.0 - normalized_val) * Synth.SLIDER_LH * Synth.FADER_RECORRIDO
         color = Color.y if parm_text == "Gain" else "white"
-        pygame.draw.rect(screen, color, (slider_x - (Synth.SLIDER_SEL_W * POT_W) + 1, level, Synth.SLIDER_SEL_W * SEL_W, Synth.SLIDER_SEL_H))
-        pygame.draw.rect(screen, "black", (slider_x - (Synth.SLIDER_SEL_W * POT_W) + 1, level + 3, Synth.SLIDER_SEL_W * SEL_W, 2))
+        fader_cap(screen, color, (slider_x - (Synth.SLIDER_SEL_W * POT_W) + 1, level, Synth.SLIDER_SEL_W * SEL_W, Synth.SLIDER_SEL_H), _trk)
 
 def draw_slider_mouse_text_value(mouse_pressed, value, screen, font_bold):
         if not mouse_pressed:
@@ -162,54 +163,10 @@ def draw_sliders_lofi(font_bold, Color, screen, Pestania, Seq):
 
 
 def apply_lofi_tape(fx_on, channel_index, audio, drive=0.4, tape_noise=0.002, lowpass_coeff=0.08, bit_depth=8, mix=1.0, tone=0.5):
+    """Drive -> tape noise -> tone -> bitcrush -> clip -> dry/wet (see src/dsp.py)."""
     if not fx_on[channel_index]:
         return audio
-
-    # Copia de señal limpia para mezcla
-    dry = np.copy(audio)
-    wet = np.zeros_like(audio)
-
-    n_channels = 1 if audio.ndim == 1 else audio.shape[1]
-
-    for ch in range(n_channels):
-        chan = audio if n_channels == 1 else audio[:, ch]
-
-        # 1️⃣ Drive / saturación suave
-        chan = np.tanh(chan * (1 + drive * 5))
-
-        # 2️⃣ Ruido de cinta
-        chan += np.random.normal(0, tape_noise, chan.shape)
-
-        # 3️⃣ Low-pass / High-pass simple según "tone"
-        # si tone = 0 → más oscuro, si tone = 1 → más brillante
-        # lo implementamos mezclando un filtro paso bajo y paso alto
-        lp = np.zeros_like(chan)
-        lp[0] = chan[0]
-        for i in range(1, len(chan)):
-            lp[i] = lowpass_coeff * chan[i] + (1 - lowpass_coeff) * lp[i-1]
-
-        # high-pass = señal original - low-pass
-        hp = chan - lp
-        chan = (1 - tone) * lp + tone * hp
-
-        # 4️⃣ Bitcrusher / Lo-fi
-        if bit_depth is not None:
-            max_val = 2**bit_depth - 1
-            chan = np.round(chan * max_val) / max_val
-
-        # Clip final
-        chan = np.clip(chan, -1.0, 1.0)
-
-        # Guardar en buffer "wet"
-        if n_channels == 1:
-            wet = chan
-        else:
-            wet[:, ch] = chan
-
-    # 🔀 Mix: mezcla entre señal limpia y procesada
-    audio_out = (1 - mix) * dry + mix * wet
-
-    return audio_out
+    return dsp.lofi_tape(audio, drive, tape_noise, lowpass_coeff, bit_depth, mix, tone)
 
 
 
@@ -224,15 +181,7 @@ def draw_pot_fxvalue(screen, font_bold, x, y, radius, activo, value):
 def draw_fx_pot(screen, Color, font_bold, tx_x, tx_y, center, radius, angle, e_text: str):
     largo_text = len(e_text)
     # Dibujar el círculo base
-    pygame.draw.circle(screen, (0, 0, 0), center, radius)
-    # Calcular la posición del punto en el borde, pero más adentro
-    inner_radius = radius - 6  # acercar el punto al centro
-    rad = math.radians(angle)
-    x = center[0] + inner_radius * math.cos(rad)
-    y = center[1] + inner_radius * math.sin(rad)
-
-    # Dibujar el punto indicador
-    pygame.draw.circle(screen, (255, 0, 0), (int(x), int(y)), 3)
+    draw_knob(screen, center, radius, angle, (0, 0, 0), (255, 0, 0))
             
     text = font_bold.render(e_text, True, Color.fx_color_text)
     screen.blit(text, (tx_x - largo_text * 2.5, tx_y + radius * 1.2))
@@ -312,11 +261,11 @@ def draw_effects(Pestania, screen, font, font_bold, Seq, Color):
     screen.blit(rect_surface, (FX_BOX_X, FX_BOX_Y))
     pygame.draw.rect(screen, Color.w, (FX_BOX_X, FX_BOX_Y, FX_BOX_W, FX_BOX_H), width=1)
        
-    txt = font.render(f"Reverb fx: ", True, Color.fx_color_text)
+    txt = font.render(tr("Reverb fx") + ": ", True, Color.fx_color_text)
     screen.blit(txt, (RB_X, RB_Y))
     pygame.draw.rect(screen, Color.w, (RB_CH_IZQ_X, RB_CH_IZQ_Y, RB_CH_W, RB_CH_H))
     pygame.draw.rect(screen, Color.w, (RB_CH_DER_X, RB_CH_DER_Y, RB_CH_W, RB_CH_H))
-    txt = font.render(f"Channel: {Seq.selected_rvb + 1}", True, Color.fx_color_text)
+    txt = font.render(f"{tr('Channel')}: {Seq.selected_rvb + 1}", True, Color.fx_color_text)
     screen.blit(txt, (RB_CH_IZQ_X + 40, RB_CH_IZQ_Y))
         
     color = "red" if Seq.reverb[Seq.selected_rvb] == True else Color.w

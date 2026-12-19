@@ -1,3 +1,4 @@
+from src.i18n import tr
 import pygame
 from config.variables import Synth, Botones, Pestania, Seq, Samples, Synth_2, screen, ver, font, font_bold, font_bold2, font_small, Bottle_SQ1, Bottle_SQ2, lfos, Samples_msq2, Samples_trk
 from config.variables import VISUAL_SCALE, CHANNEL_HEIGHT_2, STP_IDX_Y, DRAW_X2, Seq, Sound, Color, Patt, Samples, DRAW_X, STEP_WIDTH, STEP_MARGIN, STEP_HEIGHT, PLAY_BUTTON, TEMPO_BOX, MASTER_VOL_BOX, PATTERN_BOX, PATTERN_TOTAL
@@ -14,6 +15,7 @@ from src.samples_banks_ import draw_samples_manager
 from src.settings import draw_settings
 from src.ver_info_ import draw_about
 from src.song import draw_song
+from src.drum_synth import draw_drum_synth
 
 largo = len(Samples.wav_files)
 device_rects = {}  # Rectángulos para dispositivos
@@ -145,7 +147,7 @@ def draw_ui(contador):
     
     pygame.draw.rect(screen, "black", PLAY_S, 1)
         
-    text = font.render("Song mode" if Botones.play_song else "Pattern mode", True, "black")
+    text = font.render(tr("Song mode") if Botones.play_song else "Pattern mode", True, "black")
     screen.blit(text, (PLAY_S.x + 5, PLAY_S.y))
            
     pygame.draw.rect(screen, Color.w, TEMPO_BOX, 1)
@@ -165,11 +167,11 @@ def draw_ui(contador):
     Pestania.tab_selection()  # Dibuja el estado del led de la pestaña
                            
     pattern_text = font.render(f"{Seq.apt}", True, Color.w)
-    total_text = font.render(f"Total: {Seq.tpt}", True, Color.w)
+    total_text = font.render(f"{tr('Total')}: {Seq.tpt}", True, Color.w)
     play_text = font.render("Play", True, Color.play_txt)
     
     tempo_label = font.render(f"Tempo: {Seq.tpo_txt}", True, Color.w)
-    master_vol_text = font.render(f"Master: {int(Seq.m_vol * 100)}%", True, Color.w)
+    master_vol_text = font.render(f"{tr('Master')}: {int(Seq.m_vol * 100)}%", True, Color.w)
        
     screen.blit(pattern_text, (PATTERN_BOX.x + 45, PATTERN_BOX.y + 10))
     screen.blit(total_text, (PATTERN_TOTAL.x + 10, PATTERN_TOTAL.y + 10))
@@ -196,6 +198,7 @@ def draw_ui(contador):
     Synth_2.draw_synth(Pestania, screen, Seq, Color, Patt, STEP_WIDTH, STEP_HEIGHT, font_bold, font, font_bold2, font_small, DRAW_X2, STEP_MARGIN, STP_IDX_Y, DRAW_X, CHANNEL_HEIGHT_2)
     draw_tracker(Pestania, font_bold, font, screen, Seq, Tracks, Color)
     draw_samples_manager(Pestania, Samples_msq2, Samples_trk)
+    draw_drum_synth(Pestania, screen, pygame, font, font_bold, Color)
     draw_song(Pestania, Seq, font, font_bold, screen, pygame)
     draw_game(Pestania, screen, Color, Player, Seq, Botellas)
     
@@ -205,5 +208,7 @@ def draw_ui(contador):
     Botones.show(STOP_BUTTON, Pestania, ver, screen, WINDOW_WIDTH, VISUAL_SCALE, WINDOW_HEIGHT, PATTERN_BOX)
     #draw_mem_menu()
     draw_about(Pestania, pygame, screen, ver, font_bold)
+    from src.mixer import draw_solo_tooltip
+    draw_solo_tooltip(Pestania, screen, font_bold)       # always on top
 
     return contador

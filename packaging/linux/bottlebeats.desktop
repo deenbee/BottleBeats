@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bottle Beats mini
+GenericName=Drum machine and synth
+Comment=Drum machine, synths, sequencers and tracker
+Exec=bottlebeats
+Icon=bottlebeats
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=music;drum;synth;sequencer;tracker;beat;
+StartupWMClass=BottleBeats

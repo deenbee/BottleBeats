@@ -1,0 +1,93 @@
+# Builds Windows (.zip), Linux (AppImage, .deb, .tar.gz) and the snap.
+# - Push a tag like v2.0 (or v2.1-beta) -> builds everything and publishes a GitHub release
+#   (marked as pre-release when the tag contains "beta", "alpha" or "rc").
+# - Run it by hand (Actions > Build & Release > Run workflow) -> builds only; the files
+#   are downloadable from the run's "Artifacts".
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build exe and zip
+        shell: pwsh
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: release/*.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04          # older glibc = runs on more distros
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-tk python3-dev libportaudio2 binutils dpkg-dev wget file
+      - name: Build AppImage, .deb and tar.gz
+        env:
+          PYTHON: /usr/bin/python3
+        run: bash packaging/linux/build_linux.sh
+      - name: Smoke test (starts the app headless for a few seconds)
+        continue-on-error: true      # CI machines have no sound card; report, don't block the release
+        run: |
+          sudo apt-get install -y xvfb
+          export SDL_AUDIODRIVER=dummy BOTTLEBEATS_HOME="$RUNNER_TEMP/bbhome"
+          set +e
+          timeout 15 xvfb-run -a dist/BottleBeats/BottleBeats > smoke.log 2>&1
+          code=$?
+          set -e
+          cat smoke.log
+          # 124 = still running when timeout stopped it (good)
+          if [ "$code" != "124" ]; then echo "App exited early with code $code"; exit 1; fi
+          ls -la "$BOTTLEBEATS_HOME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.tar.gz
+          if-no-files-found: error
+
+  snap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snapcore/action-build@v1
+        id: snap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap
+          path: ${{ steps.snap.outputs.snap }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, snap]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: ls -la out
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'rc') }}
+          generate_release_notes: true

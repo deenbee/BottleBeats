@@ -3,10 +3,13 @@ import sys
 import os
 import threading
 
-# Work from the app folder so relative paths (assets/, config/, presets/) resolve
-# both from source and from the PyInstaller executable.
-BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
-os.chdir(BASE_DIR)
+# Work from the folder the relative paths (assets/, config/, presets/) resolve against:
+# the app folder (portable Windows / source), or a per-user data folder when the app is
+# installed read-only (Linux AppImage, .deb, snap). See src/app_paths.py.
+from src.app_paths import setup_working_dir, patch_portaudio_lookup
+from src import display_
+BASE_DIR = setup_working_dir()
+patch_portaudio_lookup()
 
 # Avoid crashes when printing non-ASCII text on consoles with a legacy code page (e.g. cp1252)
 for _stream in (sys.stdout, sys.stderr):
@@ -17,7 +20,7 @@ from config.variables import Bottle_SQ1, Bottle_SQ2, Samples_trk, Seq, Synth, Bo
 from src.mixer import handle_mixer
 from src.title_artist import draw_info, event_info, event_info_key
 from src.engine import sequencer, update_sequencer, audio_engine_thread
-from src.jsncodes import load_settings, save_settings
+from src.jsncodes import load_settings, save_settings, capture_preset_defaults
 from src.handle import handle_input, restart_audio_stream, ready_to_play
 from src.draw_ui import draw_ui
 from src.audio import save_audio
@@ -27,11 +30,13 @@ from src.tracker import handle_tracker
 from src.samples_banks_ import handle_samples_manager
 from src.song import handle_song_patterns
 from src.settings import handle_settings_click
+from src.drum_synth import handle_drum_synth
 
 c_frames = 0
 # Comando shell para ejecutar el código según el driver del sonido
 # sudo SDL_AUDIODRIVER=alsa AUDIODEV=hw:1,0 python3 v2b.py
 load_settings(Color) # Load saved settings (Colors & Sound Card)
+capture_preset_defaults()  # Estado inicial: valores por defecto para presets de versiones viejas
 
 if not os.path.exists("presets"):
     os.makedirs("presets")
@@ -61,6 +66,7 @@ while running:
         LFO_env3.handle_event(event, Pestania)
         LFO_env4.handle_event(event, Pestania)
         handle_tracker(event, Pestania, Tracks, Seq, Sound, Samples)
+        handle_drum_synth(event, Pestania, pygame)
         
         
         # Verificar si alguno de los eventos personalizados se disparó
@@ -134,7 +140,7 @@ while running:
                   
             if event.key == pygame.K_SPACE and Seq.playing == False:
                 if (Pestania.sequencer_1 or Pestania.sequencer_2 or Pestania.mixer or
-                     Pestania.song or Pestania.synth[0] or Pestania.synth[1] or Pestania.tracker):
+                     Pestania.song or Pestania.synth[0] or Pestania.synth[1] or Pestania.tracker or Pestania.drums):
                     restart_audio_stream()
                     ready_to_play()
             elif event.key == pygame.K_SPACE and Seq.playing == True:
@@ -150,6 +156,7 @@ while running:
     draw_info(pygame, screen, font, Pestania)
     c_frames = draw_ui(c_frames)   
     #print("FPS ", Pestania.dynamic_fps)
+    display_.present(pygame)    # 640x480 UI -> window (sharp zoom)
     pygame.display.flip()
     clock.tick(Pestania.dynamic_fps)
    

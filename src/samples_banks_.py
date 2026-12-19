@@ -219,32 +219,20 @@ class Sample_manager:
 
 
     def handle_sample(self, pos, Seq, Sound, Samples):
-        if self.BTN.collidepoint(pos):                       
-            if self.title == "SQ2 Sample" and Sound.bank == 0:              
-                Samples.wav_files[self.id + self.seq1_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
+        if self.BTN.collidepoint(pos):
+            if self.title == "SQ2 Sample":
+                idx = self.id + self.seq1_channels
+            elif self.title == "TRK Sample":
+                idx = self.id + self.seq1_channels + self.seq2_channels
+            else:
                 return
-            elif self.title == "SQ2 Sample" and Sound.bank == 1:              
-                Samples.T909[self.id + self.seq1_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
+            path = self.load_sample()
+            if not path:                       # dialog cancelled / unreadable file: keep the current sample
                 return
-            elif self.title == "SQ2 Sample" and Sound.bank == 2:              
-                Samples.C64[self.id + self.seq1_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
-                return
-            elif self.title == "TRK Sample" and Sound.bank == 0:
-                Samples.wav_files[self.id + self.seq1_channels + self.seq2_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
-                return
-            elif self.title == "TRK Sample" and Sound.bank == 1:              
-                Samples.T909[self.id + self.seq1_channels + self.seq2_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
-            elif self.title == "TRK Sample" and Sound.bank == 2:              
-                Samples.C64[self.id + self.seq1_channels + self.seq2_channels] = self.load_sample()
-                Sound.load_samples_banks(Sound.bank)
-                return
-            
-           
+            bank = {0: Samples.wav_files, 1: Samples.T909, 2: Samples.C64}.get(Sound.bank, Samples.wav_files)
+            bank[idx] = path
+            Sound.load_samples_banks(Sound.bank)
+            return
 
         if self.TEST.collidepoint(pos):
             from src.handle import restart_audio_stream, time

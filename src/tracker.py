@@ -1,3 +1,4 @@
+from src.i18n import tr
 import pygame
 
 STP_X = 115
@@ -129,7 +130,7 @@ class Tracker:
         self.chx = smp_x-10
         self.chy = STP_Y-16
         color = "white" if not self.solo else (0, 255, 0)
-        ch_ = font.render(f"Channel {self.id+1}", True, color)
+        ch_ = font.render(f"{tr('Channel')} {self.id+1}", True, color)
         screen.blit(ch_, (self.chx, self.chy))
                
         if self.active[Seq.patt-1][step]:

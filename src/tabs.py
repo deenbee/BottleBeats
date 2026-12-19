@@ -1,3 +1,4 @@
+from src.i18n import tr
 import pygame
 from src.jsncodes import guardar_btb_preset, cargar_btb_preset
 
@@ -40,6 +41,7 @@ class Tabs:
         self.game = False
         self.tracker = False
         self.samples = False
+        self.drums = False          # Pestaña Drum Synth
               
         self.is_full_screen = False
 
@@ -56,7 +58,8 @@ class Tabs:
         self.BTN_LFO = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_FX.y + GLB_H + DIF_Y, GLB_W, GLB_H)       
         self.BTN_SYN = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_LFO.y + GLB_H + DIF_Y, GLB_W, GLB_H)
         self.BTN_SYN_2 = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_SYN.y + GLB_H + DIF_Y, GLB_W, GLB_H)
-        self.BTN_SQ_1 = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_SYN_2.y + GLB_H + DIF_Y, GLB_W, GLB_H)
+        self.BTN_DRUMS = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_SYN_2.y + GLB_H + DIF_Y, GLB_W, GLB_H)
+        self.BTN_SQ_1 = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_DRUMS.y + GLB_H + DIF_Y, GLB_W, GLB_H)
         self.BTN_SQ_2 = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_SQ_1.y + GLB_H + DIF_Y, GLB_W, GLB_H)
         self.BTN_TRAKER   =  pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_SQ_2.y + GLB_H + DIF_Y, GLB_W, GLB_H)
         self.BTN_SMP = pygame.Rect(int(GLOBALPOS_X * self.VISUAL_SCALE), self.BTN_TRAKER.y + GLB_H + DIF_Y, GLB_W, GLB_H)
@@ -90,6 +93,7 @@ class Tabs:
         pygame.draw.rect(screen, self.btn_color, self.BTN_LFO)
         pygame.draw.rect(screen, self.btn_color, self.BTN_SYN)
         pygame.draw.rect(screen, self.btn_color, self.BTN_SYN_2)
+        pygame.draw.rect(screen, self.btn_color, self.BTN_DRUMS)
         pygame.draw.rect(screen, self.btn_color, self.BTN_SQ_1)
         pygame.draw.rect(screen, self.btn_color, self.BTN_SQ_2)
         pygame.draw.rect(screen, self.btn_color, self.BTN_TRAKER)
@@ -106,30 +110,31 @@ class Tabs:
        
 
     def text(self, font, font_bold, Sound, Color):
-        self.sett_text = font_bold.render("Options", True, self.text_color)
-        self.about_text = font_bold.render("About", True, self.text_color)
+        self.sett_text = font_bold.render(tr("Options"), True, self.text_color)
+        self.about_text = font_bold.render(tr("About"), True, self.text_color)
 
-        self.mixer_text = font_bold.render("Mixer", True, self.text_color)
-        self.fx_text = font_bold.render("FXs", True, self.text_color)
+        self.mixer_text = font_bold.render(tr("Mixer"), True, self.text_color)
+        self.fx_text = font_bold.render(tr("FXs"), True, self.text_color)
         self.fx_lfos = font_bold.render("LFOs", True, self.text_color)
         self.syn_text = font_bold.render("Synth", True, self.text_color)
         self.syn_text_2 = font_bold.render("Synth 2", True, self.text_color)
-        self.seq_1_text = font_bold.render("Sequencer 1", True, self.text_color)
-        self.seq_2_text = font_bold.render("Sequencer 2", True, self.text_color)
+        self.drums_text = font_bold.render("Drum Synth", True, self.text_color)
+        self.seq_1_text = font_bold.render(tr("Sequencer 1"), True, self.text_color)
+        self.seq_2_text = font_bold.render(tr("Sequencer 2"), True, self.text_color)
         self.tracker_text = font_bold.render("Tracker", True, self.text_color)
-        self.smp_text = font_bold.render("Samples", True, self.text_color)
-        self.song_text = font_bold.render("Song", True, self.text_color)
-        self.game_text = font_bold.render("Game", True, self.text_color)
-        self.save_text = font.render("Save", True, Color.save_txt)
-        self.load_text = font.render("Load", True, Color.load_txt)
+        self.smp_text = font_bold.render(tr("Samples"), True, self.text_color)
+        self.song_text = font_bold.render(tr("Song"), True, self.text_color)
+        self.game_text = font_bold.render(tr("Game"), True, self.text_color)
+        self.save_text = font.render(tr("Save"), True, Color.save_txt)
+        self.load_text = font.render(tr("Load"), True, Color.load_txt)
             
         self.bank_txt = ""    
         if Sound.bank == 0:
-            self.bank_txt = font.render(f"Bank: 808", True, Color.bank_txt)
+            self.bank_txt = font.render(tr("Bank") + ": 808", True, Color.bank_txt)
         if Sound.bank == 1:
-            self.bank_txt = font.render(f"Bank: 909", True, Color.bank_txt)
+            self.bank_txt = font.render(tr("Bank") + ": 909", True, Color.bank_txt)
         if Sound.bank == 2:
-           self.bank_txt = font.render(f"Bank: C64", True, Color.bank_txt)
+           self.bank_txt = font.render(tr("Bank") + ": C64", True, Color.bank_txt)
 
       
 
@@ -144,6 +149,7 @@ class Tabs:
         screen.blit(self.fx_lfos, (self.BTN_LFO.x + 10, self.BTN_LFO.y + 2))
         screen.blit(self.syn_text, (self.BTN_SYN.x + 10, self.BTN_SYN.y + 2))
         screen.blit(self.syn_text_2, (self.BTN_SYN_2.x + 10, self.BTN_SYN_2.y + 2))
+        screen.blit(self.drums_text, (self.BTN_DRUMS.x + 10, self.BTN_DRUMS.y + 2))
         screen.blit(self.seq_1_text, (self.BTN_SQ_1.x + 10, self.BTN_SQ_1.y + 2))
         screen.blit(self.seq_2_text, (self.BTN_SQ_2.x + 10, self.BTN_SQ_2.y + 2))
         screen.blit(self.tracker_text, (self.BTN_TRAKER.x + 10, self.BTN_TRAKER.y + 2))
@@ -208,6 +214,8 @@ class Tabs:
             self.LED = pygame.Rect(self.BTN_TRAKER.x - 5, self.BTN_TRAKER.y, 6 * self.VISUAL_SCALE, 25 * self.VISUAL_SCALE)
         elif self.samples == True:
             self.LED = pygame.Rect(self.BTN_SMP.x - 5, self.BTN_SMP.y, 6 * self.VISUAL_SCALE, 25 * self.VISUAL_SCALE)
+        elif self.drums == True:
+            self.LED = pygame.Rect(self.BTN_DRUMS.x - 5, self.BTN_DRUMS.y, 6 * self.VISUAL_SCALE, 25 * self.VISUAL_SCALE)
 
     def all_to_false(self):
         self.about = False
@@ -223,6 +231,7 @@ class Tabs:
         self.game = False
         self.tracker = False
         self.samples = False
+        self.drums = False
        
 
     def sequencer1_on(self):
@@ -327,6 +336,11 @@ class Tabs:
             self.all_to_false()
             self.samples = True
             self.dynamic_fps = 10
+
+        if self.BTN_DRUMS.collidepoint(pos):
+            self.all_to_false()
+            self.drums = True
+            self.dynamic_fps = 30
 
 
     def print_tabs_info(self):

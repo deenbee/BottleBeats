@@ -25,7 +25,8 @@ WINDOW_WIDTH = int(640 * VISUAL_SCALE)# + 148
 WINDOW_HEIGHT = int(480 * VISUAL_SCALE)# + 111
 #print("Window W", WINDOW_WIDTH, " WINDOW_HEIGHT", WINDOW_HEIGHT)
 
-screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
+from src import display_
+screen = display_.open_window(pygame, (WINDOW_WIDTH, WINDOW_HEIGHT))   # 640x480 surface, scaled by the zoom
 
 ver = Ver_info(screen, pygame, font_arial, font_arial2)
 pygame.display.set_caption(f"Bottle Beats mini {ver.ver_}")
@@ -118,6 +119,10 @@ COLOR_BTN3 = pygame.Rect(COLOR_BTN_X + int(280 * VISUAL_SCALE) + int(22 * VISUAL
 COLOR_BTN4 = pygame.Rect(COLOR_BTN_X + int(220 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 40 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
 COLOR_BTN5 = pygame.Rect(COLOR_BTN_X + int(250 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 40 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
 COLOR_BTN6 = pygame.Rect(COLOR_BTN_X + int(280 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 40 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
+COLOR_BTN7 = pygame.Rect(COLOR_BTN_X + int(220 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 15 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
+COLOR_BTN8 = pygame.Rect(COLOR_BTN_X + int(250 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 15 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
+COLOR_BTN9 = pygame.Rect(COLOR_BTN_X + int(280 * VISUAL_SCALE) + int(22 * VISUAL_SCALE), int(COLOR_BTN_Y - 15 * VISUAL_SCALE), COLOR_SIZE, COLOR_SIZE)
+SKIN_BTNS = [COLOR_BTN1, COLOR_BTN2, COLOR_BTN3, COLOR_BTN4, COLOR_BTN5, COLOR_BTN6, COLOR_BTN7, COLOR_BTN8, COLOR_BTN9]
 
 MENU_WIDTH = int(95 * VISUAL_SCALE)
 MENU_ITEM_HEIGHT = int(30 * VISUAL_SCALE)
@@ -144,6 +149,13 @@ FULL_X = COLOR_BTN_X - 60
 FULL_Y = COLOR_BTN1.y
 FULL_SCR = pygame.Rect(int(FULL_X + 45 * VISUAL_SCALE), int(FULL_Y * 1.2), COLOR_SIZE, COLOR_SIZE)
 MAX_LIM =  pygame.Rect(int(FULL_X + 45 * VISUAL_SCALE), int(FULL_Y * 1.4), COLOR_SIZE, COLOR_SIZE)
+
+# Settings panel: everything moved up together (the panel sat too low and ran past the bottom)
+SETTINGS_DY = -40
+for _r in (SC1, SC2, SC_BUFF1, SC_BUFF2, SC_LATT1, SC_LATT2, FULL_SCR, MAX_LIM, *SKIN_BTNS):
+    _r.move_ip(0, SETTINGS_DY)
+for _r in SKIN_BTNS:              # skins sit in the right half of the (wider) panel
+    _r.move_ip(70, 0)
 
 # Mixer
 FADER_RECORRIDO = 0.7               # Porcentaje del recorrido total (por ejemplo, 60%)
@@ -178,6 +190,8 @@ Patt = Main_patterns(Samples)
 Seq = Sequence(pygame, S_LONG, Samples)
 Pestania = Tabs(pygame, VISUAL_SCALE, Seq)
 Sound = Sonido(Samples, MENU_ITEMS, Pestania)
+from src.drum_synth import DRUMS
+Sound.after_bank_load.append(lambda: DRUMS.apply_assignments(Sound))  # canales con Drum Synth
 
 Spm_SQ2_0 = Sample_manager(screen, font, "SQ2 Sample", 0, 120, 50)
 Spm_SQ2_1 = Sample_manager(screen, font, "SQ2 Sample", 1, 210, 50)

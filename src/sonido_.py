@@ -1,16 +1,23 @@
-from tkinter import NO
 import pygame
 import sounddevice as sd
 import numpy as np
 import soundfile as sf
 import scipy
 import threading
+import time as _time
 from scipy.signal import butter, filtfilt
 from src.audio import load_audio_settings, load_audio_lattency, load_audio_buffer
+from collections import OrderedDict, deque
 from src.effects_ import apply_lofi_tape, drive, tape_noise, lofi_mix, lofi_tone
 
 class Sonido:
+    meter_clip_t = -10.0          # last clip time (instances set their own in __init__)
     def __init__(self, Samples, MENU_ITEMS, Pestania):
+        # Master VU meter: L/R peaks of the mix before the limiter, accumulated
+        # between UI frames (the mixer reads and resets them), and last clip time.
+        # Set first: the audio stream (and its callback) starts inside __init__.
+        self.meter_peak = [0.0, 0.0]
+        self.meter_clip_t = -10.0
         self.Samples = Samples
         self.largo = len(self.Samples.wav_files)
         self.volumenes = [1.0] * self.largo
@@ -23,6 +30,15 @@ class Sonido:
         self.stream = None
 
         self.lofi_fx = [False] * self.largo
+
+        # Render caches (cleared when the bank / samples change)
+        self._pitch_cache = OrderedDict()   # (ch, tono) -> pitched audio
+        self._ir_cache = {}                 # (ch, decay, cutoff) -> processed IR
+        self._wet_cache = OrderedDict()     # (ch, tono, decay, cutoff) -> convolved audio
+        self.echo_sounds = []               # echoes owned by the audio callback: [audio, pos], pos < 0 = frames to wait
+        self._echo_inbox = deque()          # thread-safe hand-off from the sequencer to the callback
+        self.MAX_ECHOES = 512
+        self._cache_lock = threading.Lock()  # caches are shared by the sequencer and the prewarm thread
                 
         # limits / audio config
         self.default_device = load_audio_settings()
@@ -36,6 +52,7 @@ class Sonido:
         self.active_sounds = [] * self.max_sounds  # Lista de sonidos activos: (audio, samplerate, frame_pos)
       
         self.bank = 0
+        self.after_bank_load = []         # callbacks tras recargar samples (p.ej. Drum Synth)
         
         self.load_samples_banks(self.bank)  # usa self.Samples internamente
 
@@ -51,8 +68,15 @@ class Sonido:
         self.tracker_channels = {}  # Dict: {channel_id: index_en_active_sounds}
 
     
+    def clear_render_cache(self):
+        with self._cache_lock:
+            self._pitch_cache.clear()
+            self._ir_cache.clear()
+            self._wet_cache.clear()
+
     def load_samples_banks(self, b_selected):
         Samples = self.Samples
+        self.clear_render_cache()
         # Cargar y preprocesar sonidos
         if b_selected == 0:
             samples_files = Samples.wav_files       # Elije la lista de wavs
@@ -85,7 +109,13 @@ class Sonido:
                 right_gain = np.clip(1.0 + self.pan[i], 0, 1)
                 self.audio_stereo[i] = np.column_stack((self.audio_pitch[i][:, 0] * left_gain, self.audio_pitch[i][:, 1] * right_gain)) if len(self.audio_pitch[i].shape) > 1 else np.column_stack((self.audio_pitch[i] * left_gain, self.audio_pitch[i] * right_gain))
             except Exception as e:
-                print(f"Error cargando {Samples.wav_files[i]}: {e}")
+                print(f"Error cargando {samples_files[i] if i < len(samples_files) else i}: {e}")
+
+        for callback in getattr(self, "after_bank_load", []):
+            try:
+                callback()
+            except Exception as e:
+                print(f"Error after_bank_load: {e}")
 
 
     def remove_finished_sounds(self):
@@ -107,6 +137,8 @@ class Sonido:
 
     def clean_sound_memory(self, Synth):
         self.active_sounds.clear()   # Limpia el residuo de la memoria almacenada
+        self._echo_inbox.clear()     # Ecos programados
+        self.echo_sounds = []
         Synth.active_echoes.clear()  # Limpia el residuo de la memoria almacenada
 
     def stop(self, Synth):
@@ -136,6 +168,7 @@ class Sonido:
 
   
     def toggle_revb_fx(self, Samples):
+        self.clear_render_cache()
         for i in range(self.largo):
             if self.bank == 0:
                 Samples.ir[i], Samples.ir_samplerate[i] = sf.read(Samples.wav_files[i])
@@ -282,40 +315,24 @@ class Sonido:
         
         return False, contador
 
-    def mix_reverb(self, channel_index, audio, Seq, Samples):
-        if not Seq.reverb[channel_index]:
-            return audio
-
-        audio = audio * Seq.rvb_input[channel_index]
-        mix = Seq.rvb_mix[channel_index]
-        decay = Seq.rvb_decay[channel_index]
-
-        # Ajustar decay (positivo hacia más largo)
+    def _build_ir(self, channel_index, decay, cutoff, Samples):
+        """Processed impulse response for a channel (cached; same math as before)."""
         decay = max(0.01, decay)  # evitar 0 o negativos
-        print("Real reverb decay value:", decay)
+        key = (channel_index, decay, cutoff)
+        with self._cache_lock:
+            cached = self._ir_cache.get(key)
+        if cached is not None:
+            return cached
 
         fs = Samples.ir_samplerate[channel_index]
-        cutoff = Seq.rvb_filter[channel_index]   # Hz
-
-        # Copiar la IR original
         ir = np.copy(Samples.ir[channel_index])
 
         # ───── EXTENDER IR SI DECAY ES BAJO ─────
         if decay < 1.5:
             repeats = int((2.0 - decay) * 2)
             if repeats > 0:
-                if ir.ndim == 1:
-                    ir_long = ir.copy()
-                    for i in range(1, repeats):
-                        faded = ir * (0.5 ** i)
-                        ir_long = np.concatenate((ir_long, faded), axis=0)
-                    ir = ir_long
-                else:
-                    ir_long = ir.copy()
-                    for i in range(1, repeats):
-                        faded = ir * (0.5 ** i)
-                        ir_long = np.vstack((ir_long, faded))
-                    ir = ir_long
+                parts = [ir] + [ir * (0.5 ** i) for i in range(1, repeats)]
+                ir = np.concatenate(parts, axis=0)
 
         # Normalizar IR antes de procesar
         ir = ir / (np.max(np.abs(ir)) + 1e-12)
@@ -324,33 +341,39 @@ class Sonido:
         fade_samples = min(2048, ir.shape[0])
         fade_in = np.linspace(0, 1, fade_samples)
         fade_out = np.linspace(1, 0, fade_samples)
-
         if ir.ndim == 1:
             ir[:fade_samples] *= fade_in
             ir[-fade_samples:] *= fade_out
         else:
-            ir[:fade_samples, 0] *= fade_in
-            ir[:fade_samples, 1] *= fade_in
-            ir[-fade_samples:, 0] *= fade_out
-            ir[-fade_samples:, 1] *= fade_out
+            ir[:fade_samples] *= fade_in[:, None]
+            ir[-fade_samples:] *= fade_out[:, None]
 
         # ───── Envelope de decaimiento ─────
-        ir_len = len(ir) if ir.ndim == 1 else ir.shape[0]
+        ir_len = ir.shape[0]
         t = np.linspace(0, 1, ir_len)
-        decay = max(0.01, decay)
-        decay_inverse = 1.0 / decay
-        decay_envelope = np.exp(-t * decay_inverse * 5)
-
+        decay_envelope = np.exp(-t * (1.0 / decay) * 5)
 
         # ───── Filtro pasa altos y aplicar envelope ─────
         if ir.ndim == 1:
-            ir = self.highpass_filter(ir, cutoff, fs)
-            ir_modificada = ir * decay_envelope
+            ir = self.highpass_filter(ir, cutoff, fs) * decay_envelope
         else:
             ir[:, 0] = self.highpass_filter(ir[:, 0], cutoff, fs)
             ir[:, 1] = self.highpass_filter(ir[:, 1], cutoff, fs)
-            decay_envelope = decay_envelope[:, np.newaxis]
-            ir_modificada = ir * decay_envelope
+            ir = ir * decay_envelope[:, np.newaxis]
+
+        with self._cache_lock:
+            if len(self._ir_cache) > 64:
+                self._ir_cache.clear()
+            self._ir_cache[key] = ir
+        return ir
+
+    def mix_reverb(self, channel_index, audio, Seq, Samples):
+        if not Seq.reverb[channel_index]:
+            return audio
+
+        audio = audio * Seq.rvb_input[channel_index]
+        mix = Seq.rvb_mix[channel_index]
+        ir_modificada = self._build_ir(channel_index, Seq.rvb_decay[channel_index], Seq.rvb_filter[channel_index], Samples)
 
         # ───── Convolución y mezcla ─────
         if audio.ndim == 1:
@@ -380,6 +403,91 @@ class Sonido:
 
 
     
+    def _pitched(self, channel_index, tono):
+        """Pitched copy of a sample, cached per (channel, tono). Do not modify the result."""
+        key = (channel_index, tono)
+        with self._cache_lock:
+            audio = self._pitch_cache.get(key)
+            if audio is not None:
+                self._pitch_cache.move_to_end(key)
+                return audio
+        audio = self.cambiar_tono(self.audio[channel_index], tono)
+        with self._cache_lock:
+            self._pitch_cache[key] = audio
+            if len(self._pitch_cache) > 256:
+                self._pitch_cache.popitem(last=False)
+        return audio
+
+    def _convolved(self, channel_index, tono, pitched, Seq, Samples):
+        """Pitched sample convolved with the channel IR, per output channel (L, R), cached."""
+        decay = max(0.01, Seq.rvb_decay[channel_index])
+        cutoff = Seq.rvb_filter[channel_index]
+        key = (channel_index, tono, decay, cutoff)
+        with self._cache_lock:
+            wet = self._wet_cache.get(key)
+            if wet is not None:
+                self._wet_cache.move_to_end(key)
+                return wet
+        ir = self._build_ir(channel_index, decay, cutoff, Samples)
+        n = len(pitched)
+        ir = ir[:n]  # only the first n output samples are kept, so later IR samples never contribute
+        src_l = pitched[:, 0] if pitched.ndim > 1 else pitched
+        src_r = pitched[:, 1] if pitched.ndim > 1 else pitched
+        ir_l = ir[:, 0] if ir.ndim > 1 else ir
+        ir_r = ir[:, 1] if ir.ndim > 1 else ir
+        wet = (scipy.signal.fftconvolve(src_l, ir_l, mode="full")[:n],
+               scipy.signal.fftconvolve(src_r, ir_r, mode="full")[:n])
+        with self._cache_lock:
+            self._wet_cache[key] = wet
+            if len(self._wet_cache) > 64:
+                self._wet_cache.popitem(last=False)
+        return wet
+
+    def prewarm_reverb(self, jobs, Seq, Samples):
+        """Render the reverb of (channel, tono) pairs in a background thread so the
+        first hit after pressing Play does not stall the sequencer."""
+        jobs = [(ch, t) for ch, t in dict.fromkeys(jobs)
+                if 0 <= ch < self.largo and self.audio[ch] is not None and Seq.reverb[ch]]
+        if not jobs:
+            return
+
+        def work():
+            for ch, tono in jobs:
+                try:
+                    self._convolved(ch, tono, self._pitched(ch, tono), Seq, Samples)
+                except Exception as e:
+                    print(f"Prewarm reverb canal {ch}: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def render_hit(self, channel_index, tono, vol, pan, Seq, Samples):
+        """Stereo buffer for one drum hit: pitch -> vol/pan -> reverb -> lo-fi.
+
+        Same result as the old ply() chain, but the pitch shift and the reverb
+        convolution are cached; vol, pan and the reverb input are applied as
+        gains afterwards (the convolution is linear).
+        """
+        pitched = self._pitched(channel_index, tono)
+        left_gain = float(np.clip(1.0 - pan, 0, 1)) * vol
+        right_gain = float(np.clip(1.0 + pan, 0, 1)) * vol
+        dry_l = pitched[:, 0] if pitched.ndim > 1 else pitched
+        dry_r = pitched[:, 1] if pitched.ndim > 1 else pitched
+
+        if Seq is not None and Seq.reverb[channel_index]:
+            mix = Seq.rvb_mix[channel_index]
+            gain_in = Seq.rvb_input[channel_index]
+            wet_l, wet_r = self._convolved(channel_index, tono, pitched, Seq, Samples)
+            out = np.empty((len(pitched), 2))
+            out[:, 0] = gain_in * left_gain * ((1 - mix) * dry_l + mix * wet_l)
+            out[:, 1] = gain_in * right_gain * ((1 - mix) * dry_r + mix * wet_r)
+        else:
+            out = np.column_stack((dry_l * left_gain, dry_r * right_gain))
+
+        # Lo-fi / tape / drive con los parámetros del propio canal
+        fx = channel_index if channel_index < len(drive) else Seq.selected_rvb
+        return apply_lofi_tape(self.lofi_fx, channel_index, out, drive[fx], tape_noise[fx],
+                               lowpass_coeff=0.08, bit_depth=8, mix=lofi_mix[fx], tone=lofi_tone[fx])
+
     # ───────────────────────────────
     # CALLBACK AUDIO Viejito y querido
     # ───────────────────────────────
@@ -425,36 +533,15 @@ class Sonido:
   
     # El viejito y querido 
     def ply(self, channel_index, tono=1.0, vol=1.0, pan=0.0, Seq=None, Samples=None):
-        if len(self.active_sounds) <= self.max_sounds:
-            if self.audio[channel_index] is not None:
-                # Aplicar tono en tiempo real
-                audio_tono = self.cambiar_tono(self.audio[channel_index], tono)
-                # Aplicar volumen
-                audio_tono *= vol
-                # Calcular ganancias para paneo
-                left_gain = np.clip(1.0 - pan, 0, 1)
-                right_gain = np.clip(1.0 + pan, 0, 1)
-            
-                if len(audio_tono.shape) > 1 and audio_tono.shape[1] == 2:
-                    audio_stereo = np.column_stack((audio_tono[:, 0] * left_gain, audio_tono[:, 1] * right_gain))
-                else:
-                    audio_stereo = np.column_stack((audio_tono * left_gain, audio_tono * right_gain))
-
-                audio_stereo = self.mix_reverb(channel_index, audio_stereo, Seq, Samples)
-                
-                # 🔥 Aplicar efectos lo-fi / tape / drive antes de agregarlo a active_sounds
-                audio_stereo = apply_lofi_tape(self.lofi_fx, channel_index, audio_stereo, drive[Seq.selected_rvb], tape_noise[Seq.selected_rvb], lowpass_coeff=0.08, bit_depth=8, mix=lofi_mix[Seq.selected_rvb], tone=lofi_tone[Seq.selected_rvb])
-
-                # Agregar a lista de sonidos activos
-                self.active_sounds.append((audio_stereo, self.samplerate, 0))
-               
-            else:
-                print(f"Error: No hay audio en el canal {channel_index}. de largo es {self.largo}")
-           
-        else:
-            print("Limite maximo de sonidos superado " , self.max_sounds)
-
-
+        if len(self.active_sounds) > self.max_sounds:
+            print("Limite maximo de sonidos superado ", self.max_sounds)
+            return
+        if self.audio[channel_index] is None:
+            print(f"Error: No hay audio en el canal {channel_index}. de largo es {self.largo}")
+            return
+        audio_stereo = self.render_hit(channel_index, tono, vol, pan, Seq, Samples)
+        with self.active_sounds_lock:
+            self.active_sounds.append((audio_stereo, self.samplerate, 0))
 
 
     def stop_channel(self, tracker_channel):
@@ -507,45 +594,8 @@ class Sonido:
             print(f"Error: No hay audio en el canal {channel_index}.")
             return
         
+        audio_stereo = self.render_hit(channel_index, tono, vol, pan, Seq, Samples)
         with self.active_sounds_lock:
-            # Aplicar tono en tiempo real
-            audio_tono = self.cambiar_tono(self.audio[channel_index], tono)
-            
-            # Aplicar volumen
-            audio_tono *= vol
-            
-            # Calcular ganancias para paneo
-            left_gain = np.clip(1.0 - pan, 0, 1)
-            right_gain = np.clip(1.0 + pan, 0, 1)
-            
-            # Crear estéreo con paneo
-            if len(audio_tono.shape) > 1 and audio_tono.shape[1] == 2:
-                audio_stereo = np.column_stack((
-                    audio_tono[:, 0] * left_gain, 
-                    audio_tono[:, 1] * right_gain
-                ))
-            else:
-                audio_stereo = np.column_stack((
-                    audio_tono * left_gain, 
-                    audio_tono * right_gain
-                ))
-            
-            # Aplicar reverb si está configurado
-            audio_stereo = self.mix_reverb(channel_index, audio_stereo, Seq, Samples)
-            
-            # Aplicar efectos lo-fi
-            audio_stereo = apply_lofi_tape(
-                self.lofi_fx, 
-                channel_index, 
-                audio_stereo, 
-                drive[Seq.selected_rvb], 
-                tape_noise[Seq.selected_rvb], 
-                lowpass_coeff=0.08, 
-                bit_depth=8, 
-                mix=lofi_mix[Seq.selected_rvb], 
-                tone=lofi_tone[Seq.selected_rvb]
-            )
-            
             # Agregar a lista de sonidos activos
             self.active_sounds.append((audio_stereo, self.samplerate, 0))
             
@@ -579,6 +629,30 @@ class Sonido:
             for tracker_channel in list(self.tracker_channels.keys()):
                 self.stop_channel(tracker_channel)
 
+
+    def schedule_echo(self, audio, delay_frames):
+        """Queue a buffer to start exactly delay_frames after the next audio block."""
+        self._echo_inbox.append([audio, -int(delay_frames)])
+
+    def _mix_echoes(self, outdata, frames):
+        inbox = self._echo_inbox
+        while inbox:
+            self.echo_sounds.append(inbox.popleft())
+        if len(self.echo_sounds) > self.MAX_ECHOES:
+            self.echo_sounds = self.echo_sounds[-self.MAX_ECHOES:]
+        keep = []
+        for e in self.echo_sounds:
+            audio, pos = e
+            if pos + frames > 0:
+                lead = -pos if pos < 0 else 0          # silence before the echo starts in this block
+                start = pos if pos > 0 else 0
+                n = min(frames - lead, len(audio) - start)
+                if n > 0:
+                    outdata[lead:lead + n] += audio[start:start + n]
+            e[1] = pos + frames
+            if e[1] < len(audio):
+                keep.append(e)
+        self.echo_sounds = keep
 
     # MODIFICACIÓN AL CALLBACK para limpiar registros de canales que terminaron
     def callback(self, outdata, frames, time, status):
@@ -617,7 +691,21 @@ class Sonido:
                 elif idx > i:
                     self.tracker_channels[ch] = idx - 1
 
-        # Normalizar para evitar clipping
-        max_val = np.max(np.abs(outdata))
+        # Ecos del delay del synth (sample-accurate)
+        if self.echo_sounds or self._echo_inbox:
+            self._mix_echoes(outdata, frames)
+
+        # Medidor del master (antes del limitador) + normalizar para evitar clipping
+        peaks = np.max(np.abs(outdata), axis=0) if frames else (0.0, 0.0)
+        pl, pr = float(peaks[0]), float(peaks[-1])
+        mp = self.__dict__.get("meter_peak")
+        if mp is None:                               # object built without __init__ (tests)
+            mp = self.meter_peak = [0.0, 0.0]
+        if pl > mp[0]:
+            mp[0] = pl
+        if pr > mp[1]:
+            mp[1] = pr
+        max_val = pl if pl > pr else pr
         if max_val > 1.0:
+            self.meter_clip_t = _time.monotonic()
             outdata[:] = outdata / max_val

@@ -1,3 +1,4 @@
+from src.knobs import draw_knob
 import math
 from src.lfo_ import draw_lfo_buton, handle_lfo_click
 
@@ -693,13 +694,7 @@ class Sequencer_SQ2:
         angle -= 90
         center = PX, PY
         color_ = Color.bk_knob if Color.skin_selected != 0 else Color.semi_bk_knob
-        pygame.draw.circle(screen, color_, center, radius)
-        # Calcular la posición del punto rojo
-        inner_radius = radius - 6
-        rad = math.radians(angle)
-        x = center[0] + inner_radius * math.cos(rad)
-        y = center[1] + inner_radius * math.sin(rad)
-        pygame.draw.circle(screen, "red", (int(x), int(y)), 2)
+        draw_knob(screen, center, radius, angle, color_, "red", start=-90)   # pan: arco desde el centro
 
         if self.lfo_btn_enabled or self.lfo_pan_enabled[id]:
             draw_lfo_buton(self.pygame, self.font, self.screen, PX - self.LFO_BDIF_X, PY - self.LFO_BDIF_Y, self.lfo_pan_enabled[id], self.lfo_pan_num[id], True)
@@ -721,13 +716,7 @@ class Sequencer_SQ2:
         angle -= 230
         center = PX, PY
         color_ = Color.bk_knob if Color.skin_selected != 0 else Color.semi_bk_knob
-        pygame.draw.circle(screen, color_, center, radius)
-        # Calcular la posición del punto rojo
-        inner_radius = radius - 6
-        rad = math.radians(angle)
-        x = center[0] + inner_radius * math.cos(rad)
-        y = center[1] + inner_radius * math.sin(rad)
-        pygame.draw.circle(screen, "red", (int(x), int(y)), 2)
+        draw_knob(screen, center, radius, angle, color_, "red", start=-230)
 
         
         if self.env_vol_enabled[id]:

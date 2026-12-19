@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-linux/
 venv/
 
 # PyInstaller
@@ -12,10 +13,24 @@ release/
 # Per-user runtime settings (created/overwritten on exit)
 config/audio.json
 config/settings.json
+config/game.json
 
 # User songs / presets (keep the folder)
 presets/*
 !presets/readme.md
+!presets/demos/
 
 # Editor
 .vscode/
+
+# Rust build output
+native/bb_dsp/target/
+
+# Linux packaging output
+parts/
+stage/
+prime/
+*.snap
+*.AppImage
+*.deb
+packaging/linux/build/

@@ -1,3 +1,4 @@
+from src.knobs import draw_knob, knob_body, knob_indicator
 import math
 import random
 from functools import partial
@@ -337,34 +338,58 @@ def check_lfo_type(lfo_object, type_id):
     return center, pos_x, pos_y, pot_val
      
 
-def draw_rect_wave_color(pygame, screen, lfo_object, rect, font, type_id):
-    MIN, MAX = check_lfo_min_max(lfo_object, type_id)
+WAVE_COLORS = {"sine": (0, 255, 0), "square": (255, 60, 60), "triangle": (80, 140, 255), "random": (255, 200, 0)}
 
-    val = lfo_object.tick(1/60.0, pattern_id=0)  # 0 o cualquier número fijo, porque no tiene targets por pattern
 
-    value = (val - MIN) / (MAX - MIN)  # normalizar 0..1
-    intensity = int(value * 255)
+def lfo_shape(waveform, phase, seed=0):
+    """Valor crudo -1..1 de la onda en la fase 0..1 (misma forma que LFO.tick)."""
+    if waveform == "sine":
+        return math.sin(2 * math.pi * phase)
+    if waveform == "square":
+        return 1.0 if phase < 0.5 else -1.0
+    if waveform == "triangle":
+        return 2 * abs(2 * phase - 1) - 1
+    if waveform == "random":                       # vista previa: 8 escalones pseudoaleatorios fijos
+        step = int(phase * 8) % 8
+        return random.Random(seed * 31 + step).uniform(-1, 1)
+    return 0.0
 
-    # De negro a blanco según el valor del LFO
-    color = (intensity, intensity, intensity)
 
-    if lfo_object.waveform == "sine":
-        text_color = (0, 255, 0) 
-    elif lfo_object.waveform == "square":
-        text_color = (255, 0, 0)
-    elif lfo_object.waveform == "triangle":
-        text_color = (0, 0, 255)
-    elif lfo_object.waveform == "random":
-        text_color = (255, 200, 0)
+def draw_lfo_graph(pygame, screen, lfo, font, Color, w=66, h=36):
+    """Gráfico de la salida del LFO (0..1) con depth y center aplicados, sin tocar el LFO."""
+    import time
+    from config.variables import Seq
+    x = lfo.LFO_CENTER_D_X + 28
+    y = lfo.LFO_RATE_Y - h // 2
+    col = WAVE_COLORS.get(lfo.waveform, (200, 200, 200))
+    rect = pygame.Rect(x, y, w, h)
+    pygame.draw.rect(screen, (12, 12, 12), rect)
+    mid = y + h // 2
+    for gx in range(x, x + w, 4):                                    # línea central punteada
+        pygame.draw.line(screen, (55, 55, 55), (gx, mid), (gx + 1, mid))
+
+    def out_y(raw):
+        value = lfo.center_depth + raw * lfo.depth / 2.0              # misma fórmula que tick()
+        value = max(0.0, min(1.0, value))
+        return y + h - 2 - value * (h - 4)
+
+    seed = id(lfo) % 997
+    pts = [(x + 1 + i, out_y(lfo_shape(lfo.waveform, i / (w - 2), seed))) for i in range(w - 2)]
+    if not lfo.enabled:
+        col = tuple(c // 3 for c in col)
+    pygame.draw.lines(screen, col, False, pts, 1)
+
+    # Punto que recorre la onda: fase real si suena, vista previa animada si no
+    if Seq.playing:
+        phase = lfo.phase % 1.0
     else:
-        print("Error lfo waveform in draw rect alpha")
-        text_color = color
+        phase = (time.perf_counter() * max(lfo.rate, 0.05)) % 1.0
+    px = x + 1 + phase * (w - 3)
+    pygame.draw.circle(screen, (255, 255, 255), (int(px), int(out_y(lfo_shape(lfo.waveform, phase, seed)))), 2)
+    pygame.draw.rect(screen, (70, 70, 70), rect, 1)
 
-    pygame.draw.rect(screen, color, rect)
-    text = font.render(f"{lfo_object.waveform}", True, text_color)
-    screen.blit(text, (lfo_object.LFO_RATE_X + 155, lfo_object.LFO_RATE_Y - 5))
-
-    
+    label = font.render(f"{lfo.waveform}  {lfo.rate:.2f} Hz", True, col)
+    screen.blit(label, (x, lfo.LFO_RATE_Y - 30))
 
 
 def check_lfo_min_max(lfo_object, type_id):
@@ -411,17 +436,8 @@ def draw_one_lfo_knob(lfo_text: str, Color, lfo_object, pygame, screen, font, ty
         angle -= 230   # centrar el ángulo de -135° a +135° (DEPENDE DEL RANGO DE VALORES)
 
         color = Color.bk_knob if Color.skin_selected != 0 else Color.semi_bk_knob
-        pygame.draw.circle(screen, color, center, lfo_object.RADIUS) # Dibuja el pote (círculo negro)
-        # Calcular la posición del punto rojo
-        inner_radius = lfo_object.RADIUS - 6
-        rad = math.radians(angle)
-        x = center[0] + inner_radius * math.cos(rad)
-        y = center[1] + inner_radius * math.sin(rad)
-                
-        pygame.draw.circle(screen, "red", (int(x), int(y)), 2)
+        draw_knob(screen, center, lfo_object.RADIUS, angle, color, "red", start=MIN * intensidad - 230)
         
-        draw_rect_wave_color(pygame, screen, lfo_object, (lfo_object.LFO_RATE_X + 150, lfo_object.LFO_RATE_Y - 10, 60, 20), font, type_id)
-        draw_change_waveform(pygame, screen, lfo_object, font)
 
 
 def draw_lfos_knobs(Pestania, Color, pygame, screen, font, lfos):
@@ -431,6 +447,8 @@ def draw_lfos_knobs(Pestania, Color, pygame, screen, font, lfos):
                 draw_one_lfo_knob(f"Lfo {lfo_num} Rate", Color, lfo, pygame, screen, font, 0)
                 draw_one_lfo_knob("Depth", Color, lfo, pygame, screen, font, 1)
                 draw_one_lfo_knob("Center", Color, lfo, pygame, screen, font, 2)
+                draw_lfo_graph(pygame, screen, lfo, font, Color)
+                draw_change_waveform(pygame, screen, lfo, font)
                 lfo_num += 1
 
 

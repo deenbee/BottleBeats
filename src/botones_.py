@@ -1,3 +1,4 @@
+from src.i18n import tr
 class Buttons:
          
     def __init__(self, pygame, Samples, VISUAL_SCALE, VISUAL_POS_X, WINDOW_WIDTH, WINDOW_HEIGHT):
@@ -63,7 +64,7 @@ class Buttons:
         self.color_flechas_izq = (self.on_color)
         self.color_flechas_der = (self.on_color)
 
-        self.skin_color = [self.off_color, self.off_color, self.off_color, self.off_color, self.off_color, self.off_color]
+        self.skin_color = [self.off_color] * 9
 
         w = int(WINDOW_WIDTH * VISUAL_SCALE)
         h = int(WINDOW_HEIGHT * VISUAL_SCALE)
@@ -129,7 +130,7 @@ class Buttons:
         
     def skin_btn_check(self, skin_num):
                               
-        for i in range(6):
+        for i in range(len(self.skin_color)):
             if i != skin_num:
                 self.skin_color[i] = (100, 100, 100)
             else:
@@ -183,16 +184,16 @@ class Buttons:
         
         self.stop_text = font.render("Stop", True, Color.stop_txt)
         
-        self.confirm_close_txt = font_bold2.render("Confirm close?", True, "white")
-        self.conf_close_yes = font_bold.render("Yes", True, (255, 255, 255))
-        self.conf_close_no = font_bold.render("No", True, (255, 255, 255))
+        self.confirm_close_txt = font_bold2.render(tr("Confirm close?"), True, "white")
+        self.conf_close_yes = font_bold.render(tr("Yes"), True, (255, 255, 255))
+        self.conf_close_no = font_bold.render(tr("No"), True, (255, 255, 255))
 
        
-        self.patt_text = font.render(f"Pattern: {Seq.patt}", True, Color.w)
+        self.patt_text = font.render(f"{tr('Pattern')}: {Seq.patt}", True, Color.w)
        
-        self.song_pos_txt = font.render("Song position", True, Color.w)
-        self.copy_text = font.render("Copy", True, "white")
-        self.paste_text = font.render("Paste", True, "white")
+        self.song_pos_txt = font.render(tr("Song position"), True, Color.w)
+        self.copy_text = font.render(tr("Copy"), True, "white")
+        self.paste_text = font.render(tr("Paste"), True, "white")
         
         self.p1_text = font.render("1", True, self.color_actual)
         self.p2_text = font.render("2", True, self.color_actual)
@@ -209,9 +210,9 @@ class Buttons:
         self.d_text = font.render("D", True, self.color_actual)
 
         if self.write_mode == True:
-            self.write_mode_text = font.render("Write", True, self.color_actual)
+            self.write_mode_text = font.render(tr("Write"), True, self.color_actual)
         else:
-            self.write_mode_text = font.render("Read", True, self.color_actual)    
+            self.write_mode_text = font.render(tr("Read"), True, self.color_actual)    
                         
     
     def show(self, STOP_BTN, Pestania, ver, screen, WINDOW_WIDTH, VISUAL_SCALE, WINDOW_HEIGHT, PATTERN_BOX):

@@ -1,0 +1,6 @@
+# Linux scripts and packaging files must keep LF line endings
+*.sh       text eol=lf
+*.yaml     text eol=lf
+*.yml      text eol=lf
+*.desktop  text eol=lf
+*.spec     text eol=lf
