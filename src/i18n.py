@@ -22,7 +22,7 @@ ES = {
     "Audio Settings - Select Sound Card and Buffer": "Audio - Placa de sonido y buffer",
     "Select output audio card": "Salida de audio", "Output": "Salida", "Latency": "Latencia",
     "Full screen": "Pantalla completa", "Max active sounds": "Sonidos activos máx",
-    "Skin color": "Color de skin", "Language": "Idioma", "Knob style": "Estilo de knobs", "Fader style": "Estilo de faders", "Window zoom": "Zoom de ventana",
+    "Skin color": "Color de skin", "Language": "Idioma", "Knob style": "Estilo de knobs", "Fader style": "Estilo de faders", "Window zoom": "Zoom de ventana", "No audio device": "Sin dispositivo de audio",
     # Mezclador / efectos
     "Channels levels": "Niveles de canales", "Master volume": "Volumen master", "Channel": "Canal",
     "Reverb fx": "Reverb",

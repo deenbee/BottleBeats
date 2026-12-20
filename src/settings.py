@@ -129,8 +129,12 @@ def draw_settings(Pestania, screen, pygame, Botones, Color, font, font_bold, Sou
         screen.blit(max_txt, (MAX_LIM.x - 5, MAX_LIM.y - 22))
 
         # Obtener los índices de los dispositivos predeterminados
-        _, output_device = sd.default.device
-        output_info = sd.query_devices(output_device)
+        # (no sound card, or the device was unplugged: show it instead of crashing)
+        try:
+            _, output_device = sd.default.device
+            output_info = sd.query_devices(output_device)
+        except Exception:
+            output_info = {"name": tr("No audio device")}
 
         # Título
         title = font_bold.render(tr("Audio Settings - Select Sound Card and Buffer"), True, (255, 255, 255))
