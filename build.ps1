@@ -7,7 +7,17 @@ $version = (Select-String -Path "src\ver_info_.py" -Pattern 'self\.ver_\s*=\s*"(
 $tag = "v" + ($version -replace '\s+', '-').ToLower()
 Write-Host "Building BottleBeats mini $version ($tag)"
 
-if (-not (Test-Path ".venv")) { py -3 -m venv .venv }
+# Python for the venv: the one actions/setup-python installed (CI), else 3.13 from the
+# py launcher (pygame 2.6 ships wheels up to 3.13; newer versions would compile it from source)
+if (-not (Test-Path ".venv")) {
+    if ($env:pythonLocation) { & (Join-Path $env:pythonLocation "python.exe") -m venv .venv }
+    else {
+        py -3.13 -m venv .venv
+        if ($LASTEXITCODE -ne 0) { py -3 -m venv .venv }
+    }
+    if ($LASTEXITCODE -ne 0) { throw "could not create .venv" }
+}
+& .venv\Scripts\python.exe --version
 & .venv\Scripts\python.exe -m pip install --upgrade pip | Out-Null
 & .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }

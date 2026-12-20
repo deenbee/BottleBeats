@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 
+from PyInstaller.utils.hooks import collect_submodules
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, "..", ".."))
 
 
@@ -31,7 +33,9 @@ a = Analysis(
     pathex=[ROOT],
     binaries=find_portaudio(),
     datas=[],
-    hiddenimports=[],
+    # scipy's compiled modules (e.g. stats._sobol) import importlib.resources at runtime,
+    # which PyInstaller can't see: without it the app crashes on start.
+    hiddenimports=collect_submodules("importlib.resources"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

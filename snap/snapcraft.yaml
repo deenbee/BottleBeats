@@ -59,6 +59,9 @@ parts:
     override-build: |
       # Clean venv outside the source tree; the gnome extension's SDK paths are not needed here
       unset PKG_CONFIG_PATH
+      # The gnome extension points LD_LIBRARY_PATH at its SDK; the host python3 then loads the
+      # SDK's libexpat and dies ("undefined symbol: XML_SetHashSalt16Bytes")
+      unset LD_LIBRARY_PATH PYTHONPATH PYTHONHOME
       # /usr/bin/python3 = the build base's Python (the gnome SDK puts its own tools first in PATH)
       /usr/bin/python3 -m venv /tmp/bb-venv
       /tmp/bb-venv/bin/pip install --upgrade pip

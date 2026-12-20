@@ -2,12 +2,15 @@
 # Build: py -m PyInstaller BottleBeats.spec   (or run build.ps1)
 # The exe reads assets/, config/ and presets/ from the folder it lives in (dist/BottleBeats/).
 
+from PyInstaller.utils.hooks import collect_submodules
+
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    # scipy's compiled modules import importlib.resources at runtime (invisible to PyInstaller)
+    hiddenimports=collect_submodules("importlib.resources"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -43,7 +43,8 @@ jobs:
           PYTHON: /usr/bin/python3
         run: bash packaging/linux/build_linux.sh
       - name: Smoke test (starts the app headless for a few seconds)
-        continue-on-error: true      # CI machines have no sound card; report, don't block the release
+        # Blocks the release if the packaged app crashes (Python exception) on start.
+        # CI machines have no sound card, so only a crash counts, not an audio warning.
         run: |
           sudo apt-get install -y xvfb
           export SDL_AUDIODRIVER=dummy BOTTLEBEATS_HOME="$RUNNER_TEMP/bbhome"
@@ -53,7 +54,10 @@ jobs:
           set -e
           cat smoke.log
           # 124 = still running when timeout stopped it (good)
-          if [ "$code" != "124" ]; then echo "App exited early with code $code"; exit 1; fi
+          if grep -q "Failed to execute script\|Traceback (most recent call last)" smoke.log; then
+            echo "The packaged app crashed on start"; exit 1
+          fi
+          if [ "$code" != "124" ]; then echo "::warning::App exited early with code $code (no crash in the log)"; fi
           ls -la "$BOTTLEBEATS_HOME"
       - uses: actions/upload-artifact@v4
         with:
